@@ -90,6 +90,15 @@ Here is an example configuration with OAuth2 client credential injector, which i
        filters[name=envoy.filters.network.http_connection_manager]
        typed_config.http_filters[name=envoy.filters.http.credential_injector]
 
+Dynamic modules credential injector
+-----------------------------------
+* This extension should be configured with the type URL ``type.googleapis.com/envoy.extensions.http.injected_credentials.dynamic_modules.v3.DynamicModuleCredentialInjector``.
+* :ref:`dynamic modules credential injector <envoy_v3_api_msg_extensions.http.injected_credentials.dynamic_modules.v3.DynamicModuleCredentialInjector>`
+
+This extension delegates credential injection to a :ref:`dynamic module <arch_overview_dynamic_modules>`.
+For each HTTP request, the module inspects and mutates request headers and reports whether a credential
+was injected, already existed (when ``overwrite`` is ``false``), or failed to be injected.
+
 Statistics
 ----------
 

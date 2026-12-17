@@ -18835,3 +18835,308 @@ fn test_access_logger_filter_state_fields() {
       .is_none());
   }
 }
+
+// =================================================================================================
+// Credential Injector SDK Unit Tests
+// =================================================================================================
+
+#[derive(Default)]
+struct MockCredentialInjectorState {
+  headers: Vec<(String, String)>,
+  error_details: Option<String>,
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_get_headers_size(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+) -> usize {
+  let state = unsafe { &*(envoy_ptr as *const MockCredentialInjectorState) };
+  state.headers.len()
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_get_headers(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  result_headers: *mut abi::envoy_dynamic_module_type_envoy_http_header,
+) -> bool {
+  let state = unsafe { &*(envoy_ptr as *const MockCredentialInjectorState) };
+  for (i, (k, v)) in state.headers.iter().enumerate() {
+    unsafe {
+      *result_headers.add(i) = abi::envoy_dynamic_module_type_envoy_http_header {
+        key_ptr: k.as_ptr() as *const _,
+        key_length: k.len(),
+        value_ptr: v.as_ptr() as *const _,
+        value_length: v.len(),
+      };
+    }
+  }
+  true
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_get_header_value(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  key: abi::envoy_dynamic_module_type_module_buffer,
+  result: *mut abi::envoy_dynamic_module_type_envoy_buffer,
+  index: usize,
+  total_count_out: *mut usize,
+) -> bool {
+  let state = unsafe { &*(envoy_ptr as *const MockCredentialInjectorState) };
+  let key_str = module_buffer_to_string(key).to_ascii_lowercase();
+  let matches: Vec<&str> = state
+    .headers
+    .iter()
+    .filter(|(k, _)| k.eq_ignore_ascii_case(&key_str))
+    .map(|(_, v)| v.as_str())
+    .collect();
+  if !total_count_out.is_null() {
+    unsafe { *total_count_out = matches.len() };
+  }
+  if let Some(val) = matches.get(index) {
+    unsafe {
+      *result = abi::envoy_dynamic_module_type_envoy_buffer {
+        ptr: val.as_ptr() as *const _,
+        length: val.len(),
+      };
+    }
+    true
+  } else {
+    unsafe {
+      *result = abi::envoy_dynamic_module_type_envoy_buffer {
+        ptr: std::ptr::null(),
+        length: 0,
+      };
+    }
+    false
+  }
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_set_header(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  key: abi::envoy_dynamic_module_type_module_buffer,
+  value: abi::envoy_dynamic_module_type_module_buffer,
+) -> bool {
+  let key_str = module_buffer_to_string(key).to_ascii_lowercase();
+  if key_str.is_empty() {
+    return false;
+  }
+  let val_str = module_buffer_to_string(value);
+  let state = unsafe { &mut *(envoy_ptr as *mut MockCredentialInjectorState) };
+  state.headers.retain(|(k, _)| k != &key_str);
+  state.headers.push((key_str, val_str));
+  true
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_add_header(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  key: abi::envoy_dynamic_module_type_module_buffer,
+  value: abi::envoy_dynamic_module_type_module_buffer,
+) -> bool {
+  let key_str = module_buffer_to_string(key).to_ascii_lowercase();
+  if key_str.is_empty() {
+    return false;
+  }
+  let val_str = module_buffer_to_string(value);
+  let state = unsafe { &mut *(envoy_ptr as *mut MockCredentialInjectorState) };
+  state.headers.push((key_str, val_str));
+  true
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_remove_header(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  key: abi::envoy_dynamic_module_type_module_buffer,
+) -> bool {
+  let key_str = module_buffer_to_string(key).to_ascii_lowercase();
+  if key_str.is_empty() {
+    return false;
+  }
+  let state = unsafe { &mut *(envoy_ptr as *mut MockCredentialInjectorState) };
+  state.headers.retain(|(k, _)| k != &key_str);
+  true
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_set_error_details(
+  envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+  message: abi::envoy_dynamic_module_type_module_buffer,
+) {
+  let state = unsafe { &mut *(envoy_ptr as *mut MockCredentialInjectorState) };
+  state.error_details = Some(module_buffer_to_string(message));
+}
+
+#[test]
+fn test_credential_injector_config_and_inject() {
+  use credential_injector::*;
+
+  struct TestInjector {
+    mode: String,
+    token: String,
+  }
+
+  impl CredentialInjectorConfig for TestInjector {
+    fn inject(
+      &self,
+      ctx: &mut CredentialInjectorContext,
+      overwrite: bool,
+    ) -> CredentialInjectionResult {
+      match self.mode.as_str() {
+        "inject" => {
+          if !overwrite && ctx.get_header("authorization").is_some() {
+            return CredentialInjectionResult::AlreadyExists;
+          }
+          ctx.set_header("authorization", self.token.as_bytes());
+          CredentialInjectionResult::Injected
+        },
+        "fail_with_msg" => CredentialInjectionResult::failed("token unavailable"),
+        "fail_no_msg" => CredentialInjectionResult::Failed(None),
+        "panic" => panic!("boom in credential injector"),
+        _ => CredentialInjectionResult::Failed(None),
+      }
+    }
+  }
+
+  fn new_config(name: &str, config: &[u8]) -> Option<Box<dyn CredentialInjectorConfig>> {
+    if name == "reject" {
+      return None;
+    }
+    Some(Box::new(TestInjector {
+      mode: name.to_string(),
+      token: String::from_utf8_lossy(config).into_owned(),
+    }))
+  }
+
+  let factory: NewCredentialInjectorConfigFunction = new_config;
+
+  // Reject returns null.
+  let null_ptr =
+    envoy_dynamic_module_on_credential_injector_config_new_impl("reject", b"", &factory);
+  assert!(null_ptr.is_null());
+
+  // Inject mode: injects when absent, AlreadyExists when overwrite=false, overwrites when true.
+  let cfg_ptr =
+    envoy_dynamic_module_on_credential_injector_config_new_impl("inject", b"Bearer tok1", &factory);
+  assert!(!cfg_ptr.is_null());
+
+  let mut state = MockCredentialInjectorState::default();
+  let state_ptr = &mut state as *mut MockCredentialInjectorState as *mut std::ffi::c_void;
+  let res =
+    unsafe { envoy_dynamic_module_on_credential_injector_inject(cfg_ptr, state_ptr, false) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::Injected
+  );
+  assert_eq!(
+    state.headers,
+    vec![("authorization".to_string(), "Bearer tok1".to_string())]
+  );
+
+  // Already exists with overwrite=false.
+  let res =
+    unsafe { envoy_dynamic_module_on_credential_injector_inject(cfg_ptr, state_ptr, false) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::AlreadyExists
+  );
+
+  // Overwrite=true replaces existing value.
+  state.headers = vec![("authorization".to_string(), "Bearer old".to_string())];
+  let res = unsafe { envoy_dynamic_module_on_credential_injector_inject(cfg_ptr, state_ptr, true) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::Injected
+  );
+  assert_eq!(
+    state.headers,
+    vec![("authorization".to_string(), "Bearer tok1".to_string())]
+  );
+
+  unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(cfg_ptr) };
+
+  // Failed with message sets error details.
+  let fail_msg_ptr =
+    envoy_dynamic_module_on_credential_injector_config_new_impl("fail_with_msg", b"", &factory);
+  state.error_details = None;
+  let res =
+    unsafe { envoy_dynamic_module_on_credential_injector_inject(fail_msg_ptr, state_ptr, false) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::Failed
+  );
+  assert_eq!(state.error_details.as_deref(), Some("token unavailable"));
+  unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(fail_msg_ptr) };
+
+  // Failed without message leaves error details unset.
+  let fail_none_ptr =
+    envoy_dynamic_module_on_credential_injector_config_new_impl("fail_no_msg", b"", &factory);
+  state.error_details = None;
+  let res =
+    unsafe { envoy_dynamic_module_on_credential_injector_inject(fail_none_ptr, state_ptr, false) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::Failed
+  );
+  assert_eq!(state.error_details, None);
+  unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(fail_none_ptr) };
+
+  // Panic fails closed with Failed.
+  let panic_ptr =
+    envoy_dynamic_module_on_credential_injector_config_new_impl("panic", b"", &factory);
+  let res =
+    unsafe { envoy_dynamic_module_on_credential_injector_inject(panic_ptr, state_ptr, false) };
+  assert_eq!(
+    res,
+    abi::envoy_dynamic_module_type_credential_injector_result::Failed
+  );
+  unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(panic_ptr) };
+}
+
+#[test]
+fn test_credential_injector_context_headers() {
+  use credential_injector::CredentialInjectorContext;
+
+  let mut state = MockCredentialInjectorState {
+    headers: vec![
+      (":method".to_string(), "GET".to_string()),
+      ("x-multi".to_string(), "v1".to_string()),
+      ("x-multi".to_string(), "v2".to_string()),
+    ],
+    error_details: None,
+  };
+  let mut ctx = unsafe {
+    CredentialInjectorContext::new(&mut state as *mut MockCredentialInjectorState as *mut _)
+  };
+
+  assert_eq!(ctx.get_headers_count(), 3);
+  let all = ctx.get_all_headers();
+  assert_eq!(all.len(), 3);
+  assert_eq!(all[0].0.as_slice(), b":method");
+  assert_eq!(all[0].1.as_slice(), b"GET");
+
+  assert_eq!(ctx.get_header(":method").unwrap().as_slice(), b"GET");
+  assert!(ctx.get_header("x-missing").is_none());
+
+  let (v1, total) = ctx.get_header_value("x-multi", 0).unwrap();
+  assert_eq!(v1.as_slice(), b"v1");
+  assert_eq!(total, 2);
+  let (v2, total) = ctx.get_header_value("x-multi", 1).unwrap();
+  assert_eq!(v2.as_slice(), b"v2");
+  assert_eq!(total, 2);
+  assert!(ctx.get_header_value("x-multi", 2).is_none());
+
+  assert!(!ctx.set_header("", b"val"));
+  assert!(ctx.set_header("X-New", b"one"));
+  assert_eq!(ctx.get_header("x-new").unwrap().as_slice(), b"one");
+
+  assert!(!ctx.add_header("", b"val"));
+  assert!(ctx.add_header("x-new", b"two"));
+  let (added, count) = ctx.get_header_value("x-new", 1).unwrap();
+  assert_eq!(added.as_slice(), b"two");
+  assert_eq!(count, 2);
+
+  assert!(!ctx.remove_header(""));
+  assert!(ctx.remove_header("x-new"));
+  assert!(ctx.get_header("x-new").is_none());
+}

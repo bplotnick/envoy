@@ -3980,6 +3980,39 @@ WEAK_STUB_VOID(envoy_dynamic_module_callback_socket_interface_io_ready,
 WEAK_STUB_VOID(envoy_dynamic_module_callback_socket_interface_io_ready_delete,
                envoy_dynamic_module_type_socket_interface_io_ready_handle_module_ptr)
 
+// ---------------------- Credential Injector callbacks ------------------------
+// These are weak symbols that provide default stub implementations. The actual implementations
+// are provided in the credential injector abi_impl.cc when the credential injector extension is
+// used.
+
+WEAK_STUB(size_t, envoy_dynamic_module_callback_credential_injector_get_headers_size, 0,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_get_headers, false,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+          envoy_dynamic_module_type_envoy_http_header*)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_get_header_value, false,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer, envoy_dynamic_module_type_envoy_buffer*, size_t,
+          size_t*)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_set_header, false,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer, envoy_dynamic_module_type_module_buffer)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_add_header, false,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer, envoy_dynamic_module_type_module_buffer)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_remove_header, false,
+          envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer)
+
+WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_set_error_details,
+               envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
+               envoy_dynamic_module_type_module_buffer)
+
 #undef WEAK_STUB
 #undef WEAK_STUB_VOID
 

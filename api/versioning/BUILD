@@ -298,6 +298,7 @@ proto_library(
         "//envoy/extensions/http/header_formatters/dynamic_modules/v3:pkg",
         "//envoy/extensions/http/header_formatters/preserve_case/v3:pkg",
         "//envoy/extensions/http/header_validators/envoy_default/v3:pkg",
+        "//envoy/extensions/http/injected_credentials/dynamic_modules/v3:pkg",
         "//envoy/extensions/http/injected_credentials/generic/v3:pkg",
         "//envoy/extensions/http/injected_credentials/oauth2/v3:pkg",
         "//envoy/extensions/http/original_ip_detection/custom_header/v3:pkg",

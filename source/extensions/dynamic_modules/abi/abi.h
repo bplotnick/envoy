@@ -23479,6 +23479,227 @@ bool envoy_dynamic_module_callback_local_address_selector_set_address(
     envoy_dynamic_module_type_local_address_selector_envoy_ptr selector_envoy_ptr,
     envoy_dynamic_module_type_module_buffer address, uint32_t port);
 
+// =============================================================================
+// Credential Injector Types
+// =============================================================================
+
+/**
+ * envoy_dynamic_module_type_credential_injector_config_envoy_ptr is a raw pointer to the
+ * DynamicModuleCredentialInjector object in Envoy. It is passed to
+ * envoy_dynamic_module_on_credential_injector_config_new.
+ *
+ * OWNERSHIP: Envoy owns the pointer.
+ */
+typedef void* envoy_dynamic_module_type_credential_injector_config_envoy_ptr;
+
+/**
+ * envoy_dynamic_module_type_credential_injector_config_module_ptr is a pointer to an in-module
+ * credential injector configuration returned by
+ * envoy_dynamic_module_on_credential_injector_config_new. Exactly one configuration is created per
+ * configured credential injector filter entry on the main thread, and it is shared across all
+ * worker threads for the lifetime of the filter configuration.
+ *
+ * OWNERSHIP: The module owns the pointer. Envoy passes it back to
+ * envoy_dynamic_module_on_credential_injector_config_destroy when the configuration is destroyed.
+ */
+typedef const void* envoy_dynamic_module_type_credential_injector_config_module_ptr;
+
+/**
+ * envoy_dynamic_module_type_credential_injector_context_envoy_ptr is a raw pointer to the Envoy
+ * per-request context of a single credential injection call. It is the target of the
+ * envoy_dynamic_module_callback_credential_injector_* callbacks.
+ *
+ * OWNERSHIP: Envoy owns the pointer.
+ *
+ * THREADING: This pointer is only valid for the duration of a single
+ * envoy_dynamic_module_on_credential_injector_inject call on the worker thread handling the
+ * request. The module must not store it, share it across threads, or use it after the hook returns.
+ */
+typedef void* envoy_dynamic_module_type_credential_injector_context_envoy_ptr;
+
+/**
+ * envoy_dynamic_module_type_credential_injector_result indicates the outcome of
+ * envoy_dynamic_module_on_credential_injector_inject.
+ */
+typedef enum envoy_dynamic_module_type_credential_injector_result {
+  // The credential was successfully injected into the request headers.
+  envoy_dynamic_module_type_credential_injector_result_Injected = 0,
+  // A credential already exists in the request headers and overwrite is false.
+  // Must only be returned when overwrite is false; returning this when overwrite is true is treated
+  // as Failed.
+  envoy_dynamic_module_type_credential_injector_result_AlreadyExists = 1,
+  // Failed to inject the credential (for example, the credential is unavailable or invalid).
+  // The module may optionally call
+  // envoy_dynamic_module_callback_credential_injector_set_error_details before returning Failed.
+  envoy_dynamic_module_type_credential_injector_result_Failed = 2,
+} envoy_dynamic_module_type_credential_injector_result;
+
+// =============================================================================
+// Credential Injector Event Hooks
+// =============================================================================
+
+/**
+ * envoy_dynamic_module_on_credential_injector_config_new is called on the main thread when Envoy
+ * creates a dynamic module credential injector configuration.
+ *
+ * @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ * @param name is the credential_injector_name from the configuration.
+ * @param config is the credential_injector_config bytes from the configuration.
+ * @return envoy_dynamic_module_type_credential_injector_config_module_ptr is the pointer to the
+ *         in-module credential injector configuration. Returning nullptr rejects the configuration.
+ */
+envoy_dynamic_module_type_credential_injector_config_module_ptr
+envoy_dynamic_module_on_credential_injector_config_new(
+    envoy_dynamic_module_type_credential_injector_config_envoy_ptr config_envoy_ptr,
+    envoy_dynamic_module_type_envoy_buffer name, envoy_dynamic_module_type_envoy_buffer config);
+
+/**
+ * envoy_dynamic_module_on_credential_injector_config_destroy is called when the credential injector
+ * configuration is destroyed. Envoy releases it with the last reference to the filter
+ * configuration, which can happen on any thread.
+ *
+ * @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ */
+void envoy_dynamic_module_on_credential_injector_config_destroy(
+    envoy_dynamic_module_type_credential_injector_config_module_ptr config_module_ptr);
+
+/**
+ * envoy_dynamic_module_on_credential_injector_inject is called once per HTTP request by the
+ * credential_injector HTTP filter to inject credentials into the request headers.
+ *
+ * This hook is called synchronously on the worker thread handling the request and can run
+ * concurrently for the same configuration across worker threads, so it must not block and must
+ * treat the configuration as thread-safe.
+ *
+ * @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context. It is only
+ *        valid during this call.
+ * @param overwrite is true if an existing credential in the request headers should be overwritten,
+ *        or false if an existing credential should be preserved and reported via AlreadyExists.
+ * @return envoy_dynamic_module_type_credential_injector_result indicating whether the credential
+ *         was injected, already existed, or failed to be injected. Any unknown value is treated as
+ *         Failed.
+ */
+envoy_dynamic_module_type_credential_injector_result
+envoy_dynamic_module_on_credential_injector_inject(
+    envoy_dynamic_module_type_credential_injector_config_module_ptr config_module_ptr,
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr, bool overwrite);
+
+// =============================================================================
+// Credential Injector Callbacks
+// =============================================================================
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_get_headers_size is called by the module to get
+ * the number of headers in the HTTP request header map.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @return the number of headers in the request header map.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+size_t envoy_dynamic_module_callback_credential_injector_get_headers_size(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_get_headers is called by the module to get all
+ * headers in the HTTP request header map.
+ *
+ * The returned header key and value buffers point directly into Envoy's header map and remain valid
+ * until the header map is mutated or the inject hook returns.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param result_headers is a module-allocated array with space for at least
+ *        envoy_dynamic_module_callback_credential_injector_get_headers_size entries. Envoy does not
+ *        take ownership of the array.
+ * @return true if the headers were written to result_headers.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+bool envoy_dynamic_module_callback_credential_injector_get_headers(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_envoy_http_header* result_headers);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_get_header_value is called by the module to get
+ * the value of a request header by key and index.
+ *
+ * The returned buffer points directly into Envoy's header map and remains valid until the header
+ * map is mutated or the inject hook returns.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param key is the header name to look up. Case-insensitive. The buffer is owned by the module.
+ * @param result is set to the header value if found, or {nullptr, 0} if not found.
+ * @param index is the zero-based index when a header has multiple values.
+ * @param total_count_out if non-null, is set to the total number of values for this key.
+ * @return true if the header exists and index is within range, false otherwise.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+bool envoy_dynamic_module_callback_credential_injector_get_header_value(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_module_buffer key, envoy_dynamic_module_type_envoy_buffer* result,
+    size_t index, size_t* total_count_out);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_set_header is called by the module to set the
+ * value of a request header, replacing any existing values for that key.
+ *
+ * Passing a non-empty key with an empty value sets the header to an empty string; use
+ * envoy_dynamic_module_callback_credential_injector_remove_header to remove a header.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
+ * @param value is the header value. Owned by the module.
+ * @return true if the header was set, false if the key is empty or invalid.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+bool envoy_dynamic_module_callback_credential_injector_set_header(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_module_buffer key, envoy_dynamic_module_type_module_buffer value);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_add_header is called by the module to append a
+ * value to a request header, preserving any existing values for that key.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
+ * @param value is the header value. Owned by the module.
+ * @return true if the header was added, false if the key is empty or invalid.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+bool envoy_dynamic_module_callback_credential_injector_add_header(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_module_buffer key, envoy_dynamic_module_type_module_buffer value);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_remove_header is called by the module to remove
+ * all values of a request header.
+ *
+ * Removing a header that does not exist succeeds and returns true.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
+ * @return true if the key is non-empty, false otherwise.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+bool envoy_dynamic_module_callback_credential_injector_remove_header(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_module_buffer key);
+
+/**
+ * envoy_dynamic_module_callback_credential_injector_set_error_details is called by the module to
+ * record a diagnostic error message when envoy_dynamic_module_on_credential_injector_inject returns
+ * envoy_dynamic_module_type_credential_injector_result_Failed.
+ *
+ * Envoy copies the bytes synchronously during this call. A subsequent call overwrites the previous
+ * message. Ignored if the inject hook returns Injected or AlreadyExists.
+ *
+ * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
+ * @param message is the error detail message. Owned by the module.
+ */
+ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
+void envoy_dynamic_module_callback_credential_injector_set_error_details(
+    envoy_dynamic_module_type_credential_injector_context_envoy_ptr envoy_ptr,
+    envoy_dynamic_module_type_module_buffer message);
+
 #ifdef __cplusplus
 }
 #endif

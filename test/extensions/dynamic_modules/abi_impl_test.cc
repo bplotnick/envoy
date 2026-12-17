@@ -2724,6 +2724,24 @@ WEAK_STUB(SocketInterfaceIoReady,
           envoy_dynamic_module_callback_socket_interface_io_ready(nullptr, 0))
 WEAK_STUB(SocketInterfaceIoReadyDelete,
           envoy_dynamic_module_callback_socket_interface_io_ready_delete(nullptr))
+WEAK_STUB(CredentialInjectorGetHeadersSize,
+          envoy_dynamic_module_callback_credential_injector_get_headers_size(nullptr))
+WEAK_STUB(CredentialInjectorGetHeaders,
+          envoy_dynamic_module_callback_credential_injector_get_headers(nullptr, nullptr))
+WEAK_STUB(CredentialInjectorGetHeaderValue,
+          envoy_dynamic_module_callback_credential_injector_get_header_value(nullptr, {nullptr, 0},
+                                                                             nullptr, 0, nullptr))
+WEAK_STUB(CredentialInjectorSetHeader,
+          envoy_dynamic_module_callback_credential_injector_set_header(nullptr, {nullptr, 0},
+                                                                       {nullptr, 0}))
+WEAK_STUB(CredentialInjectorAddHeader,
+          envoy_dynamic_module_callback_credential_injector_add_header(nullptr, {nullptr, 0},
+                                                                       {nullptr, 0}))
+WEAK_STUB(CredentialInjectorRemoveHeader,
+          envoy_dynamic_module_callback_credential_injector_remove_header(nullptr, {nullptr, 0}))
+WEAK_STUB(CredentialInjectorSetErrorDetails,
+          envoy_dynamic_module_callback_credential_injector_set_error_details(nullptr,
+                                                                              {nullptr, 0}))
 
 } // namespace
 } // namespace DynamicModules

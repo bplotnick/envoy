@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package envoy.extensions.http.injected_credentials.dynamic_modules.v3;
+
+import "envoy/extensions/dynamic_modules/v3/dynamic_modules.proto";
+
+import "google/protobuf/any.proto";
+
+import "udpa/annotations/status.proto";
+import "validate/validate.proto";
+
+option java_package = "io.envoyproxy.envoy.extensions.http.injected_credentials.dynamic_modules.v3";
+option java_outer_classname = "DynamicModulesProto";
+option java_multiple_files = true;
+option go_package = "github.com/envoyproxy/go-control-plane/envoy/extensions/http/injected_credentials/dynamic_modules/v3;dynamic_modulesv3";
+option (udpa.annotations.file_status).package_version_status = ACTIVE;
+
+// [#protodoc-title: Dynamic Modules Credential Injector]
+// [#extension: envoy.http.injected_credentials.dynamic_modules]
+
+// Configuration for the Dynamic Modules Credential Injector. This extension allows loading shared
+// object files via ``dlopen`` to inject credentials into outgoing HTTP request headers via the
+// :ref:`Credential Injector HTTP filter <config_http_filters_credential_injector>`.
+//
+// Exactly one instance is created per configured filter entry, on the main thread, and it is
+// shared by every worker thread for the lifetime of the filter configuration. The module is
+// therefore invoked concurrently on request threads and must treat its configuration as thread-safe.
+//
+// For each HTTP request, the module inspects and mutates request headers and reports whether a
+// credential was injected, whether one already existed (when ``overwrite`` is ``false``), or
+// whether injection failed.
+//
+// The module must be local. Remote module sources are rejected because the credential injector is
+// created synchronously with its filter configuration and cannot wait for a fetch.
+message DynamicModuleCredentialInjector {
+  // Specifies the shared-object level configuration. This field is required.
+  //
+  // Only local sources are supported (``name`` and ``module.local``). Remote module sources are
+  // rejected.
+  envoy.extensions.dynamic_modules.v3.DynamicModuleConfig dynamic_module_config = 1
+      [(validate.rules).message = {required: true}];
+
+  // The name for this credential injector configuration. If not specified, defaults to an empty
+  // string.
+  //
+  // This can be used to distinguish between different credential injector implementations inside
+  // a dynamic module. When Envoy receives this configuration, it passes the
+  // ``credential_injector_name`` to the dynamic module's credential injector config init function
+  // together with the ``credential_injector_config``. That way a module can decide which
+  // in-module implementation to use based on the name at load time.
+  //
+  // This is also used as the ``config_name`` tag of the ``dynamic_modules.module_load_error``,
+  // ``dynamic_modules.config_init_error``, and ``dynamic_modules.remote_fetch_error`` counters.
+  string credential_injector_name = 2;
+
+  // The configuration for the credential injector chosen by ``credential_injector_name``. If not
+  // specified, an empty configuration is passed to the module.
+  //
+  // This is passed to the module's credential injector initialization function. Together with the
+  // ``credential_injector_name``, the module can decide which in-module implementation to use and
+  // fine-tune its behavior.
+  //
+  // ``google.protobuf.Struct`` and the ``value`` field of ``xds.type.v3.TypedStruct`` are
+  // serialized as JSON before passing them to the module.
+  // ``google.protobuf.BytesValue`` and ``google.protobuf.StringValue`` are passed directly
+  // without the wrapper.
+  //
+  // .. code-block:: yaml
+  //
+  //  # Passing a JSON struct configuration
+  //  credential_injector_config:
+  //    "@type": "type.googleapis.com/google.protobuf.Struct"
+  //    value:
+  //      header: "authorization"
+  //      scheme: "Bearer"
+  //
+  //  # Passing a simple string configuration
+  //  credential_injector_config:
+  //    "@type": "type.googleapis.com/google.protobuf.StringValue"
+  //    value: "Bearer my-token"
+  //
+  google.protobuf.Any credential_injector_config = 3;
+}

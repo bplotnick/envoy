@@ -1333,6 +1333,13 @@ envoy.http.header_validators.envoy_default:
   status: wip
   type_urls:
   - envoy.extensions.http.header_validators.envoy_default.v3.HeaderValidatorConfig
+envoy.http.injected_credentials.dynamic_modules:
+  categories:
+  - envoy.http.injected_credentials
+  security_posture: requires_trusted_downstream_and_upstream
+  status: alpha
+  type_urls:
+  - envoy.extensions.http.injected_credentials.dynamic_modules.v3.DynamicModuleCredentialInjector
 envoy.http.injected_credentials.generic:
   categories:
   - envoy.http.injected_credentials

@@ -17,6 +17,7 @@ pub mod cert_validator;
 pub mod cluster;
 pub mod cluster_specifier;
 pub mod config_validator;
+pub mod credential_injector;
 pub mod dns_resolver;
 pub mod early_header_mutation;
 // Implementation detail. Public so SDK-provided macros (for example, `declare_matcher!`) that
@@ -979,6 +980,7 @@ macro_rules! declare_network_filter_init_functions {
 /// - `socket_interface:` — [`NewSocketInterfaceConfigFunction`] for socket interfaces
 /// - `stat_sink:` — [`NewStatSinkConfigFunction`] for stats sinks
 /// - `health_checker:` — [`NewHealthCheckerConfigFunction`] for health checkers
+/// - `credential_injector:` — [`NewCredentialInjectorConfigFunction`] for HTTP credential injectors
 /// - `early_header_mutation:` — [`NewEarlyHeaderMutationConfigFunction`] for early header mutations
 /// - `header_formatter:` — [`NewHeaderFormatterConfigFunction`] for HTTP/1 header formatters
 /// - `tls_certificate_selector:` — [`NewTlsCertificateSelectorConfigFunction`] for TLS certificate
@@ -1242,6 +1244,13 @@ macro_rules! declare_all_init_functions {
       envoy_proxy_dynamic_modules_rust_sdk::NEW_EARLY_HEADER_MUTATION_CONFIG_FUNCTION,
       $fn,
       "NEW_EARLY_HEADER_MUTATION_CONFIG_FUNCTION"
+    );
+  };
+  (@register credential_injector : $fn:expr) => {
+    envoy_proxy_dynamic_modules_rust_sdk::set_factory_once!(
+      envoy_proxy_dynamic_modules_rust_sdk::NEW_CREDENTIAL_INJECTOR_CONFIG_FUNCTION,
+      $fn,
+      "NEW_CREDENTIAL_INJECTOR_CONFIG_FUNCTION"
     );
   };
   (@register header_formatter : $fn:expr) => {
@@ -1921,6 +1930,25 @@ pub type NewHealthCheckerConfigFunction =
 /// The global factory function for health checker configurations. This is set via the
 /// `health_checker:` arm of [`declare_all_init_functions!`] and is not intended to be set directly.
 pub static NEW_HEALTH_CHECKER_CONFIG_FUNCTION: OnceLock<NewHealthCheckerConfigFunction> =
+  OnceLock::new();
+
+// =================================================================================================
+// Credential Injector Dynamic Module
+// =================================================================================================
+
+/// The function signature for creating a new credential injector configuration.
+///
+/// The `name` is the value of `credential_injector_name` from the `dynamic_modules` credential
+/// injector configuration, allowing a single module to dispatch to different implementations. The
+/// `config` is the raw configuration bytes. Returning `None` causes Envoy to reject the credential
+/// injector configuration.
+pub type NewCredentialInjectorConfigFunction =
+  fn(name: &str, config: &[u8]) -> Option<Box<dyn credential_injector::CredentialInjectorConfig>>;
+
+/// The global factory function for credential injector configurations. This is set via the
+/// `credential_injector:` arm of [`declare_all_init_functions!`] and is not intended to be set
+/// directly.
+pub static NEW_CREDENTIAL_INJECTOR_CONFIG_FUNCTION: OnceLock<NewCredentialInjectorConfigFunction> =
   OnceLock::new();
 
 // =================================================================================================

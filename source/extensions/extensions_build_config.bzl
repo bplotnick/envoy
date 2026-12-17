@@ -524,6 +524,7 @@ EXTENSIONS = {
     # Injected credentials
     #
 
+    "envoy.http.injected_credentials.dynamic_modules":      "//source/extensions/http/injected_credentials/dynamic_modules:config",
     "envoy.http.injected_credentials.generic":              "//source/extensions/http/injected_credentials/generic:config",
     "envoy.http.injected_credentials.oauth2":               "//source/extensions/http/injected_credentials/oauth2:config",
 

@@ -18,6 +18,7 @@ package(default_visibility = [
     "//test/extensions/health_checkers/dynamic_modules:__pkg__",
     "//test/extensions/http/early_header_mutation/dynamic_modules:__pkg__",
     "//test/extensions/http/header_formatters/dynamic_modules:__pkg__",
+    "//test/extensions/http/injected_credentials/dynamic_modules:__pkg__",
     "//test/extensions/local_address_selectors/dynamic_modules:__pkg__",
     "//test/extensions/resource_monitors/dynamic_modules:__pkg__",
     "//test/extensions/network/socket_interface/dynamic_modules:__pkg__",
@@ -138,6 +139,8 @@ test_program(name = "tls_certificate_selector_integration_test")
 test_program(name = "resource_monitor_test")
 
 test_program(name = "memory_tracking_integration_test")
+
+test_program(name = "credential_injector_integration_test")
 
 # Its socket constants and sockaddr_in layout are Linux's.
 test_program(

@@ -17,6 +17,7 @@ package(default_visibility = [
     "//test/extensions/health_checkers/dynamic_modules:__pkg__",
     "//test/extensions/http/early_header_mutation/dynamic_modules:__pkg__",
     "//test/extensions/http/header_formatters/dynamic_modules:__pkg__",
+    "//test/extensions/http/injected_credentials/dynamic_modules:__pkg__",
     "//test/extensions/load_balancing_policies/dynamic_modules:__pkg__",
     "//test/extensions/local_address_selectors/dynamic_modules:__pkg__",
     "//test/extensions/matching/http/dynamic_modules:__pkg__",
@@ -489,3 +490,15 @@ test_program(
 )
 
 test_program(name = "socket_interface_missing_set_socket_handle")
+
+test_program(name = "credential_injector_no_op")
+
+test_program(name = "credential_injector_missing_config_new")
+
+test_program(name = "credential_injector_missing_config_destroy")
+
+test_program(name = "credential_injector_missing_inject")
+
+test_program(name = "credential_injector_config_new_fail")
+
+test_program(name = "credential_injector_test")
