@@ -459,6 +459,7 @@
 /*/extensions/local_address_selectors/dynamic_modules @agrawroh @mathetake @wbpcode
 /*/extensions/http/early_header_mutation/dynamic_modules @wbpcode @agrawroh @mathetake
 /*/extensions/http/header_formatters/dynamic_modules @wbpcode @agrawroh @mathetake
+/*/extensions/http/injected_credentials/dynamic_modules @bplotnick @agrawroh @mathetake @wbpcode
 # Linux network namespace override
 /*/extensions/local_address_selectors/filter_state_override @tonya11en @kyessenov
 # AI Protocol Manager filter
@@ -478,7 +479,6 @@
 # HTTP credential injector
 /*/extensions/filters/http/credential_injector @zhaohuabing @kyessenov
 /*/extensions/http/injected_credentials/common @zhaohuabing @kyessenov
-/*/extensions/http/injected_credentials/dynamic_modules @agrawroh @mathetake @wbpcode
 /*/extensions/http/injected_credentials/generic @zhaohuabing @kyessenov
 /*/extensions/http/injected_credentials/oauth2 @vikaschoudhary16 @wbpcode
 
