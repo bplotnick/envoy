@@ -58,18 +58,24 @@ impl CredentialInjectionResult {
 /// Each timer has a unique [`id`](EnvoyCredentialInjectorTimer::id) that is stable for its
 /// lifetime, allowing modules with multiple timers to identify which timer fired in
 /// [`CredentialInjectorConfig::on_timer_fired`].
+///
+/// **Threading**: This trait is `Send + Sync` so handles may be stored inside a
+/// [`CredentialInjectorConfig`], which Envoy destroys on the main thread. However, `enable`,
+/// `disable`, `enabled`, and dropping the handle must only be performed on Envoy's main thread
+/// (i.e. inside `config_new`, `on_init`, `on_http_callout_done`, `on_timer_fired`,
+/// `on_file_changed`, or `Drop` of the config), never from `inject()` on a worker thread.
 #[cfg_attr(any(test, feature = "mock"), automock)]
 pub trait EnvoyCredentialInjectorTimer: Send + Sync {
   /// Returns a unique opaque identifier for this timer, stable for its lifetime.
   fn id(&self) -> usize;
 
-  /// Arms (or resets) the timer to fire after `delay` on the main thread.
+  /// Arms (or resets) the timer to fire after `delay`. Must be called on the main thread.
   fn enable(&self, delay: Duration);
 
-  /// Disarms the timer without destroying it.
+  /// Disarms the timer without destroying it. Must be called on the main thread.
   fn disable(&self);
 
-  /// Returns `true` if the timer is currently armed.
+  /// Returns `true` if the timer is currently armed. Must be called on the main thread.
   fn enabled(&self) -> bool;
 }
 
@@ -181,6 +187,12 @@ pub trait EnvoyCredentialInjectorConfig {
   /// The response (headers, body chunks, and trailers) is delivered on the main thread to
   /// [`CredentialInjectorConfig::on_http_callout_done`]. `headers` must include `:method`,
   /// `:path`, and `:authority` (or `host`).
+  ///
+  /// **Important**: `on_http_callout_done` is **only** invoked when this method returns
+  /// `Success`. On any non-`Success` result (including `CannotCreateRequest` when Envoy's async
+  /// client fails synchronously, such as circuit breaker open or no healthy upstream),
+  /// `on_http_callout_done` will not be called; the module must schedule retries and/or call
+  /// `signal_init_complete()` directly.
   fn send_http_callout<'a>(
     &self,
     cluster_name: &'a str,
@@ -229,7 +241,8 @@ pub trait EnvoyCredentialInjectorConfig {
   fn new_timer(&self) -> Box<dyn EnvoyCredentialInjectorTimer>;
 
   /// Watches a file or directory on the main thread for changes (`MovedTo = 0x1`,
-  /// `Modified = 0x2`). Notifications arrive via [`CredentialInjectorConfig::on_file_changed`].
+  /// `Modified = 0x2`, `Created = 0x4`). Notifications arrive via
+  /// [`CredentialInjectorConfig::on_file_changed`].
   fn add_file_watch(&self, path: &str, events: u32) -> bool;
 }
 

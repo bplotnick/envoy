@@ -31,8 +31,8 @@ DynamicModuleCredentialInjector::DynamicModuleCredentialInjector(
 
 DynamicModuleCredentialInjector::~DynamicModuleCredentialInjector() {
   ASSERT_IS_MAIN_OR_TEST_THREAD();
-  // Stop file watchers and init target first so no new callbacks fire during teardown.
-  file_watchers_.clear();
+  // Stop file watcher and init target first so no new callbacks fire during teardown.
+  file_watcher_.reset();
   init_target_.reset();
 
   // Cancel any pending HTTP callouts safely by extracting each entry before calling cancel().
@@ -280,7 +280,13 @@ bool DynamicModuleCredentialInjector::addFileWatch(absl::string_view path, uint3
     return false;
   }
 
-  auto watcher = main_thread_dispatcher_.createFilesystemWatcher();
+  Filesystem::WatcherPtr new_watcher;
+  Filesystem::Watcher* watcher = file_watcher_.get();
+  if (watcher == nullptr) {
+    new_watcher = main_thread_dispatcher_.createFilesystemWatcher();
+    watcher = new_watcher.get();
+  }
+
   const std::string path_str(path);
   absl::Status status = watcher->addWatch(
       path_str, events,
@@ -293,8 +299,8 @@ bool DynamicModuleCredentialInjector::addFileWatch(absl::string_view path, uint3
         }
         return absl::OkStatus();
       });
-  if (status.ok()) {
-    file_watchers_.push_back(std::move(watcher));
+  if (status.ok() && new_watcher != nullptr) {
+    file_watcher_ = std::move(new_watcher);
   }
   return status.ok();
 }

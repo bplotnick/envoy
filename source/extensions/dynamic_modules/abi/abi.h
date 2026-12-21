@@ -23813,6 +23813,12 @@ void envoy_dynamic_module_callback_credential_injector_set_error_details(
  * CannotCreateRequest. Requires envoy_dynamic_module_on_credential_injector_http_callout_done to
  * be exported by the module.
  *
+ * envoy_dynamic_module_on_credential_injector_http_callout_done is only invoked when this callback
+ * returns envoy_dynamic_module_type_http_callout_init_result_Success. If this returns any other
+ * result (including CannotCreateRequest when Envoy's async client completes synchronously with a
+ * local error such as circuit breaker open or no healthy upstream), on_http_callout_done will not
+ * be called and the module must handle retries and signal_init_complete directly.
+ *
  * @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
  * @param callout_id_out if non-null, receives the unique ID assigned to this callout on Success.
  * @param cluster_name is the name of the upstream Envoy cluster to send the request to.
@@ -23929,7 +23935,8 @@ void envoy_dynamic_module_callback_credential_injector_timer_delete(
  *
  * @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
  * @param path is the file or directory path to watch. Owned by the module.
- * @param events is the bitmask of envoy_dynamic_module_type_file_watcher_event flags to watch.
+ * @param events is the bitmask of Envoy::Filesystem::Watcher::Events flags to watch
+ *        (MovedTo = 0x1, Modified = 0x2, Created = 0x4).
  * @return true if the watch was successfully added, false otherwise.
  */
 ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT

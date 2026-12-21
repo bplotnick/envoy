@@ -237,7 +237,7 @@ envoy_dynamic_module_type_credential_injector_timer_module_ptr
 envoy_dynamic_module_callback_credential_injector_config_timer_new(
     envoy_dynamic_module_type_credential_injector_config_envoy_ptr config_envoy_ptr) {
   auto* config = injectorConfig(config_envoy_ptr);
-  auto* timer_wrapper = new DynamicModuleCredentialInjectorTimer(config->weak_from_this());
+  auto* timer_wrapper = new DynamicModuleCredentialInjectorTimer(config->mainThreadDispatcher());
   if (!Envoy::Thread::MainThread::isMainOrTestThread()) {
     IS_ENVOY_BUG(absl::StrCat(__func__, " must be called on the main thread"));
     return static_cast<void*>(timer_wrapper);
@@ -307,11 +307,17 @@ bool envoy_dynamic_module_callback_credential_injector_timer_enabled(
 
 void envoy_dynamic_module_callback_credential_injector_timer_delete(
     envoy_dynamic_module_type_credential_injector_timer_module_ptr timer_ptr) {
-  if (!Envoy::Thread::MainThread::isMainOrTestThread()) {
-    IS_ENVOY_BUG(absl::StrCat(__func__, " must be called on the main thread"));
+  if (timer_ptr == nullptr) {
     return;
   }
-  delete static_cast<DynamicModuleCredentialInjectorTimer*>(timer_ptr);
+  auto* timer = static_cast<DynamicModuleCredentialInjectorTimer*>(timer_ptr);
+  if (!Envoy::Thread::MainThread::isMainOrTestThread()) {
+    IS_ENVOY_BUG(absl::StrCat(__func__, " must be called on the main thread"));
+    timer->mainThreadDispatcher().deleteInDispatcherThread(
+        std::unique_ptr<const Envoy::Event::DispatcherThreadDeletable>(timer));
+    return;
+  }
+  delete timer;
 }
 
 // -----------------------------------------------------------------------------

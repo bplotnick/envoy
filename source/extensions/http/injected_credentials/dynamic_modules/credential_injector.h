@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <vector>
 
 #include "envoy/common/optref.h"
 #include "envoy/event/dispatcher.h"
@@ -68,17 +67,17 @@ class DynamicModuleCredentialInjector;
  * Wrapper for a main-thread timer owned by a dynamic module credential injector.
  * Created via timer_new and destroyed via timer_delete on the main thread.
  */
-class DynamicModuleCredentialInjectorTimer {
+class DynamicModuleCredentialInjectorTimer : public Event::DispatcherThreadDeletable {
 public:
-  explicit DynamicModuleCredentialInjectorTimer(
-      std::weak_ptr<DynamicModuleCredentialInjector> config)
-      : config_(std::move(config)) {}
+  explicit DynamicModuleCredentialInjectorTimer(Event::Dispatcher& main_thread_dispatcher)
+      : main_thread_dispatcher_(main_thread_dispatcher) {}
 
   void setTimer(Event::TimerPtr timer) { timer_ = std::move(timer); }
   OptRef<Event::Timer> timer() { return makeOptRefFromPtr(timer_.get()); }
+  Event::Dispatcher& mainThreadDispatcher() { return main_thread_dispatcher_; }
 
 private:
-  std::weak_ptr<DynamicModuleCredentialInjector> config_;
+  Event::Dispatcher& main_thread_dispatcher_;
   Event::TimerPtr timer_;
 };
 
@@ -201,7 +200,9 @@ private:
   bool init_complete_signaled_{false};
   uint64_t next_callout_id_{1};
   absl::flat_hash_map<uint64_t, std::unique_ptr<HttpCalloutCallback>> http_callouts_;
-  std::vector<Filesystem::WatcherPtr> file_watchers_;
+  // Lazily created on the first successful addFileWatch() call and reused across all watched paths
+  // so multiple watches share a single underlying OS watcher (e.g. one inotify fd).
+  Filesystem::WatcherPtr file_watcher_;
 
   // Declared last so it is released only after the destructor body has run the in-module destroy
   // hook: the body runs before members are destroyed, and members are destroyed in reverse

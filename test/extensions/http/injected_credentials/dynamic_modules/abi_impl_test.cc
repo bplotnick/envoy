@@ -350,18 +350,26 @@ TEST_F(CredentialInjectorConfigAbiImplTest, FileWatcherAddWatch) {
   Filesystem::Watcher::OnChangedCb captured_cb;
   EXPECT_CALL(context_.dispatcher_, createFilesystemWatcher_())
       .WillOnce(testing::Return(mock_watcher));
-  EXPECT_CALL(*mock_watcher, addWatch("/tmp/secret", _, _))
+  EXPECT_CALL(*mock_watcher, addWatch("/tmp/secret.mte", _, _))
       .WillOnce(testing::Invoke(
           [&](absl::string_view, uint32_t, Filesystem::Watcher::OnChangedCb cb) -> absl::Status {
             captured_cb = std::move(cb);
             return absl::OkStatus();
           }));
+  // A second watch reuses the same underlying Filesystem::Watcher (createFilesystemWatcher_ is
+  // only called once).
+  EXPECT_CALL(*mock_watcher, addWatch("/tmp/secret.mtp", _, _))
+      .WillOnce(testing::Return(absl::OkStatus()));
 
   EXPECT_TRUE(envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
-      configPtr(), strBuf("/tmp/secret"), envoy_dynamic_module_type_file_watcher_event_Modified));
+      configPtr(), strBuf("/tmp/secret.mte"),
+      envoy_dynamic_module_type_file_watcher_event_Modified));
+  EXPECT_TRUE(envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+      configPtr(), strBuf("/tmp/secret.mtp"),
+      envoy_dynamic_module_type_file_watcher_event_MovedTo));
   ASSERT_TRUE(captured_cb != nullptr);
   EXPECT_TRUE(captured_cb(envoy_dynamic_module_type_file_watcher_event_Modified).ok());
-  EXPECT_EQ("/tmp/secret", observed_path);
+  EXPECT_EQ("/tmp/secret.mte", observed_path);
   EXPECT_EQ(envoy_dynamic_module_type_file_watcher_event_Modified, observed_events);
   config_->in_module_config_ = nullptr;
 }
