@@ -1,5 +1,6 @@
 #include "envoy/http/header_map.h"
 
+#include "source/common/http/header_utility.h"
 #include "source/extensions/dynamic_modules/abi/abi.h"
 #include "source/extensions/dynamic_modules/abi_context_accessors.h"
 #include "source/extensions/http/injected_credentials/dynamic_modules/credential_injector.h"
@@ -69,11 +70,12 @@ bool envoy_dynamic_module_callback_credential_injector_set_header(
     return false;
   }
   const absl::string_view key_view = toStringView(key);
-  if (key_view.empty()) {
+  const absl::string_view value_view = toStringView(value);
+  if (key_view.empty() || !::Envoy::Http::HeaderUtility::headerNameIsValid(key_view) ||
+      !::Envoy::Http::HeaderUtility::headerValueIsValid(value_view)) {
     return false;
   }
-  injectorContext(envoy_ptr)->headers.setCopy(::Envoy::Http::LowerCaseString(key_view),
-                                              toStringView(value));
+  injectorContext(envoy_ptr)->headers.setCopy(::Envoy::Http::LowerCaseString(key_view), value_view);
   return true;
 }
 
@@ -84,11 +86,12 @@ bool envoy_dynamic_module_callback_credential_injector_add_header(
     return false;
   }
   const absl::string_view key_view = toStringView(key);
-  if (key_view.empty()) {
+  const absl::string_view value_view = toStringView(value);
+  if (key_view.empty() || !::Envoy::Http::HeaderUtility::headerNameIsValid(key_view) ||
+      !::Envoy::Http::HeaderUtility::headerValueIsValid(value_view)) {
     return false;
   }
-  injectorContext(envoy_ptr)->headers.addCopy(::Envoy::Http::LowerCaseString(key_view),
-                                              toStringView(value));
+  injectorContext(envoy_ptr)->headers.addCopy(::Envoy::Http::LowerCaseString(key_view), value_view);
   return true;
 }
 
@@ -99,7 +102,7 @@ bool envoy_dynamic_module_callback_credential_injector_remove_header(
     return false;
   }
   const absl::string_view key_view = toStringView(key);
-  if (key_view.empty()) {
+  if (key_view.empty() || !::Envoy::Http::HeaderUtility::headerNameIsValid(key_view)) {
     return false;
   }
   injectorContext(envoy_ptr)->headers.remove(::Envoy::Http::LowerCaseString(key_view));

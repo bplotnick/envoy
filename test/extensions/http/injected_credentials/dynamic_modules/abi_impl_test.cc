@@ -120,13 +120,29 @@ TEST_F(CredentialInjectorAbiImplTest, SetHeaderUppercaseKeyIsLowercased) {
   EXPECT_EQ("Bearer tok", headers_.get_("authorization"));
 }
 
-TEST_F(CredentialInjectorAbiImplTest, SetHeaderInvalidBuffersRejected) {
+TEST_F(CredentialInjectorAbiImplTest, SetHeaderInvalidBuffersAndHeadersRejected) {
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(ptr(), {nullptr, 0},
                                                                             strBuf("v")));
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(ptr(), {nullptr, 4},
                                                                             strBuf("v")));
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(ptr(), strBuf("x-key"),
                                                                             {nullptr, 4}));
+  // Invalid header names (spaces, CR/LF, bare colon).
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(
+      ptr(), strBuf("bad key"), strBuf("v")));
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(
+      ptr(), strBuf("bad\r\nkey"), strBuf("v")));
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(ptr(), strBuf(":"),
+                                                                            strBuf("v")));
+  // Invalid header values (trailing newline, CR, embedded NUL).
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(
+      ptr(), strBuf("authorization"), strBuf("Bearer tok\n")));
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(
+      ptr(), strBuf("authorization"), strBuf("Bearer tok\r")));
+  const std::string nul_value("Bearer \0tok", 11);
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_set_header(
+      ptr(), strBuf("authorization"), strBuf(nul_value)));
+  EXPECT_TRUE(headers_.get(Envoy::Http::LowerCaseString("authorization")).empty());
 }
 
 TEST_F(CredentialInjectorAbiImplTest, AddHeaderPreservesExisting) {
@@ -141,13 +157,17 @@ TEST_F(CredentialInjectorAbiImplTest, AddHeaderCreatesWhenAbsent) {
   EXPECT_EQ("v", headers_.get_("x-fresh"));
 }
 
-TEST_F(CredentialInjectorAbiImplTest, AddHeaderInvalidBuffersRejected) {
+TEST_F(CredentialInjectorAbiImplTest, AddHeaderInvalidBuffersAndHeadersRejected) {
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_add_header(ptr(), {nullptr, 0},
                                                                             strBuf("v")));
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_add_header(ptr(), {nullptr, 4},
                                                                             strBuf("v")));
   EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_add_header(ptr(), strBuf("x-key"),
                                                                             {nullptr, 4}));
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_add_header(
+      ptr(), strBuf("bad key"), strBuf("v")));
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_add_header(ptr(), strBuf("x-key"),
+                                                                            strBuf("bad\nvalue")));
 }
 
 TEST_F(CredentialInjectorAbiImplTest, RemoveHeaderExistingAndMissing) {
@@ -159,11 +179,15 @@ TEST_F(CredentialInjectorAbiImplTest, RemoveHeaderExistingAndMissing) {
       envoy_dynamic_module_callback_credential_injector_remove_header(ptr(), strBuf("x-absent")));
 }
 
-TEST_F(CredentialInjectorAbiImplTest, RemoveHeaderInvalidBuffersRejected) {
+TEST_F(CredentialInjectorAbiImplTest, RemoveHeaderInvalidBuffersAndHeadersRejected) {
   EXPECT_FALSE(
       envoy_dynamic_module_callback_credential_injector_remove_header(ptr(), {nullptr, 0}));
   EXPECT_FALSE(
       envoy_dynamic_module_callback_credential_injector_remove_header(ptr(), {nullptr, 4}));
+  EXPECT_FALSE(
+      envoy_dynamic_module_callback_credential_injector_remove_header(ptr(), strBuf("bad key")));
+  EXPECT_FALSE(
+      envoy_dynamic_module_callback_credential_injector_remove_header(ptr(), strBuf("bad\r\n")));
 }
 
 TEST_F(CredentialInjectorAbiImplTest, SetErrorDetails) {

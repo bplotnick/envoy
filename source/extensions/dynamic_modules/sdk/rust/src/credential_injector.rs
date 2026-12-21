@@ -66,9 +66,8 @@ pub trait CredentialInjectorConfig: Send + Sync {
 /// while the mutating accessors take `&mut self`. The borrow checker therefore prevents holding a
 /// header buffer across a mutation that could invalidate it.
 ///
-/// Envoy does not check the header names and values given to the setters. Check any that come from
-/// request data or other untrusted input with [`crate::is_valid_header_name`] and
-/// [`crate::is_valid_header_value`] first.
+/// Envoy validates header names and values passed to the setters and returns `false` if either is
+/// invalid (for example, an empty name or a value containing CR, LF, or NUL).
 pub struct CredentialInjectorContext {
   envoy_ptr: *mut c_void,
 }
@@ -150,7 +149,7 @@ impl CredentialInjectorContext {
 
   /// Set the request header with the given key, replacing any existing values.
   ///
-  /// Returns `false` when the key is empty.
+  /// Returns `false` when the key or value is not a valid HTTP header name/value.
   pub fn set_header(&mut self, key: &str, value: &[u8]) -> bool {
     unsafe {
       abi::envoy_dynamic_module_callback_credential_injector_set_header(
@@ -163,7 +162,7 @@ impl CredentialInjectorContext {
 
   /// Add a value to the request header with the given key, preserving existing values.
   ///
-  /// Returns `false` when the key is empty.
+  /// Returns `false` when the key or value is not a valid HTTP header name/value.
   pub fn add_header(&mut self, key: &str, value: &[u8]) -> bool {
     unsafe {
       abi::envoy_dynamic_module_callback_credential_injector_add_header(
@@ -176,7 +175,8 @@ impl CredentialInjectorContext {
 
   /// Remove all values of the request header with the given key.
   ///
-  /// Returns `false` when the key is empty. Removing a key that does not exist is successful.
+  /// Returns `false` when the key is not a valid HTTP header name. Removing a key that does not
+  /// exist is successful.
   pub fn remove_header(&mut self, key: &str) -> bool {
     unsafe {
       abi::envoy_dynamic_module_callback_credential_injector_remove_header(

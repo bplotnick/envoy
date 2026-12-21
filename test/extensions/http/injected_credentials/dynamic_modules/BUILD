@@ -83,6 +83,8 @@ envoy_extension_cc_dyn_module_test(
         "//test/integration:http_integration_lib",
         "//test/test_common:utility_lib",
         "@envoy_api//envoy/extensions/filters/http/credential_injector/v3:pkg_cc_proto",
+        "@envoy_api//envoy/extensions/filters/http/router/v3:pkg_cc_proto",
+        "@envoy_api//envoy/extensions/filters/http/upstream_codec/v3:pkg_cc_proto",
         "@envoy_api//envoy/extensions/http/injected_credentials/dynamic_modules/v3:pkg_cc_proto",
     ],
 )

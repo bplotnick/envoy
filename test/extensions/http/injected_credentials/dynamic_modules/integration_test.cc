@@ -2,6 +2,8 @@
 #include <tuple>
 
 #include "envoy/extensions/filters/http/credential_injector/v3/credential_injector.pb.h"
+#include "envoy/extensions/filters/http/router/v3/router.pb.h"
+#include "envoy/extensions/filters/http/upstream_codec/v3/upstream_codec.pb.h"
 #include "envoy/extensions/http/injected_credentials/dynamic_modules/v3/dynamic_modules.pb.h"
 
 #include "test/extensions/dynamic_modules/util.h"
@@ -32,9 +34,9 @@ public:
   DynamicModuleCredentialInjectorIntegrationTest()
       : HttpIntegrationTest(Envoy::Http::CodecType::HTTP1, std::get<0>(GetParam())) {}
 
-  void initializeWithInjector(const std::string& injector_name,
-                              const std::string& injector_config = "", bool overwrite = false,
-                              bool allow_request_without_credential = false) {
+  envoy::extensions::filters::network::http_connection_manager::v3::HttpFilter
+  buildHttpFilter(const std::string& injector_name, const std::string& injector_config = "",
+                  bool overwrite = false, bool allow_request_without_credential = false) {
     const std::string& language = std::get<1>(GetParam());
     const std::string module_name =
         language == "rust" ? "credential_injector_integration_test" : "credential_injector_test";
@@ -51,20 +53,55 @@ public:
     if (!injector_config.empty()) {
       Protobuf::StringValue value;
       value.set_value(injector_config);
-      ASSERT_TRUE(dm_config.mutable_credential_injector_config()->PackFrom(value));
+      EXPECT_TRUE(dm_config.mutable_credential_injector_config()->PackFrom(value));
     }
 
     envoy::extensions::filters::http::credential_injector::v3::CredentialInjector filter_proto;
     filter_proto.set_overwrite(overwrite);
     filter_proto.set_allow_request_without_credential(allow_request_without_credential);
     filter_proto.mutable_credential()->set_name("envoy.http.injected_credentials.dynamic_modules");
-    ASSERT_TRUE(filter_proto.mutable_credential()->mutable_typed_config()->PackFrom(dm_config));
+    EXPECT_TRUE(filter_proto.mutable_credential()->mutable_typed_config()->PackFrom(dm_config));
 
     envoy::extensions::filters::network::http_connection_manager::v3::HttpFilter http_filter;
     http_filter.set_name("envoy.filters.http.credential_injector");
-    ASSERT_TRUE(http_filter.mutable_typed_config()->PackFrom(filter_proto));
+    EXPECT_TRUE(http_filter.mutable_typed_config()->PackFrom(filter_proto));
+    return http_filter;
+  }
 
+  void initializeWithInjector(const std::string& injector_name,
+                              const std::string& injector_config = "", bool overwrite = false,
+                              bool allow_request_without_credential = false) {
+    auto http_filter = buildHttpFilter(injector_name, injector_config, overwrite,
+                                       allow_request_without_credential);
     config_helper_.prependFilter(MessageUtil::getYamlStringFromMessage(http_filter));
+    initialize();
+  }
+
+  void initializeWithUpstreamInjector(const std::string& injector_name,
+                                      const std::string& injector_config = "",
+                                      bool overwrite = false,
+                                      bool allow_request_without_credential = false) {
+    auto http_filter = buildHttpFilter(injector_name, injector_config, overwrite,
+                                       allow_request_without_credential);
+    config_helper_.addConfigModifier(
+        [http_filter](
+            envoy::extensions::filters::network::http_connection_manager::v3::HttpConnectionManager&
+                hcm) {
+          auto& router_filter = *hcm.mutable_http_filters()->rbegin();
+          ASSERT_EQ(router_filter.name(), "envoy.filters.http.router");
+          envoy::extensions::filters::http::router::v3::Router router_config;
+          if (router_filter.has_typed_config()) {
+            std::ignore = router_filter.typed_config().UnpackTo(&router_config);
+          }
+          *router_config.add_upstream_http_filters() = http_filter;
+
+          auto* codec_filter = router_config.add_upstream_http_filters();
+          codec_filter->set_name("envoy.filters.http.upstream_codec");
+          envoy::extensions::filters::http::upstream_codec::v3::UpstreamCodec codec_config;
+          std::ignore = codec_filter->mutable_typed_config()->PackFrom(codec_config);
+
+          std::ignore = router_filter.mutable_typed_config()->PackFrom(router_config);
+        });
     initialize();
   }
 };
@@ -194,6 +231,48 @@ TEST_P(DynamicModuleCredentialInjectorIntegrationTest, HeaderInspectionAndMutati
   ASSERT_TRUE(response->waitForEndStream());
   ASSERT_TRUE(response->complete());
   EXPECT_EQ("200", response->headers().getStatusValue());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, AlreadyExistsWithOverwriteTrueFailsClosed) {
+  initializeWithInjector("always_already_exists", "", /*overwrite=*/true,
+                         /*allow_request_without_credential=*/false);
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("401", response->headers().getStatusValue());
+  EXPECT_EQ(1UL, test_server_->counter("http.config_test.credential_injector.failed")->value());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, UpstreamHttpFilterInjectCredential) {
+  initializeWithUpstreamInjector("inject", "Bearer upstream-token");
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+
+  const auto auth = upstream_request_->headers().get(Envoy::Http::LowerCaseString("authorization"));
+  ASSERT_EQ(1, auth.size());
+  EXPECT_EQ("Bearer upstream-token", auth[0]->value().getStringView());
+
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("200", response->headers().getStatusValue());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest,
+       UpstreamHttpFilterFailedInjectionReturns401) {
+  initializeWithUpstreamInjector("fail_with_error", "upstream token failed", /*overwrite=*/false,
+                                 /*allow_request_without_credential=*/false);
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("401", response->headers().getStatusValue());
+  EXPECT_EQ("Failed to inject credential.", response->body());
 }
 
 } // namespace

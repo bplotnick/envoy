@@ -23646,9 +23646,11 @@ bool envoy_dynamic_module_callback_credential_injector_get_header_value(
  * envoy_dynamic_module_callback_credential_injector_remove_header to remove a header.
  *
  * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
- * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
- * @param value is the header value. Owned by the module.
- * @return true if the header was set, false if the key is empty or invalid.
+ * @param key is the header name (lowercased by Envoy). Must be a valid non-empty HTTP header name.
+ *        Owned by the module.
+ * @param value is the header value. Must be a valid HTTP header value (e.g. no CR, LF, or NUL).
+ *        Owned by the module.
+ * @return true if the header was set, false if the key or value is invalid.
  */
 ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
 bool envoy_dynamic_module_callback_credential_injector_set_header(
@@ -23660,9 +23662,11 @@ bool envoy_dynamic_module_callback_credential_injector_set_header(
  * value to a request header, preserving any existing values for that key.
  *
  * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
- * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
- * @param value is the header value. Owned by the module.
- * @return true if the header was added, false if the key is empty or invalid.
+ * @param key is the header name (lowercased by Envoy). Must be a valid non-empty HTTP header name.
+ *        Owned by the module.
+ * @param value is the header value. Must be a valid HTTP header value (e.g. no CR, LF, or NUL).
+ *        Owned by the module.
+ * @return true if the header was added, false if the key or value is invalid.
  */
 ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
 bool envoy_dynamic_module_callback_credential_injector_add_header(
@@ -23676,8 +23680,9 @@ bool envoy_dynamic_module_callback_credential_injector_add_header(
  * Removing a header that does not exist succeeds and returns true.
  *
  * @param envoy_ptr is the pointer to the Envoy per-request credential injector context.
- * @param key is the header name (lowercased by Envoy). Must be non-empty. Owned by the module.
- * @return true if the key is non-empty, false otherwise.
+ * @param key is the header name (lowercased by Envoy). Must be a valid non-empty HTTP header name.
+ *        Owned by the module.
+ * @return true if the key is valid, false otherwise.
  */
 ENVOY_DYNAMIC_MODULE_CALLBACK_EXPORT
 bool envoy_dynamic_module_callback_credential_injector_remove_header(
