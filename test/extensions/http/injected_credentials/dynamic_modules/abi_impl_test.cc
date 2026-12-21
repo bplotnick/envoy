@@ -1,9 +1,16 @@
+#include <chrono>
 #include <optional>
 #include <vector>
 
+#include "source/common/http/message_impl.h"
 #include "source/extensions/dynamic_modules/abi/abi.h"
 #include "source/extensions/http/injected_credentials/dynamic_modules/credential_injector.h"
 
+#include "test/mocks/filesystem/mocks.h"
+#include "test/mocks/http/mocks.h"
+#include "test/mocks/init/mocks.h"
+#include "test/mocks/server/server_factory_context.h"
+#include "test/mocks/upstream/thread_local_cluster.h"
 #include "test/test_common/utility.h"
 
 #include "gmock/gmock.h"
@@ -209,6 +216,204 @@ TEST_F(CredentialInjectorAbiImplTest, SetErrorDetails) {
   // Empty buffer sets empty string.
   envoy_dynamic_module_callback_credential_injector_set_error_details(ptr(), {nullptr, 0});
   EXPECT_EQ("", *context_.error_details);
+}
+
+// Exercises the config-level extern "C" callbacks directly against a
+// DynamicModuleCredentialInjector without loading a shared library.
+class CredentialInjectorConfigAbiImplTest : public testing::Test {
+public:
+  CredentialInjectorConfigAbiImplTest()
+      : config_(std::make_shared<DynamicModuleCredentialInjector>(
+            "test_injector", "", nullptr, "http.test.credential_injector.", context_)) {}
+
+  envoy_dynamic_module_type_credential_injector_config_envoy_ptr configPtr() {
+    return config_->thisAsVoidPtr();
+  }
+
+  NiceMock<Server::Configuration::MockServerFactoryContext> context_;
+  DynamicModuleCredentialInjectorSharedPtr config_;
+};
+
+TEST_F(CredentialInjectorConfigAbiImplTest, DefineAndIncrementCounter) {
+  size_t id = 0;
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_Success,
+            envoy_dynamic_module_callback_credential_injector_config_define_counter(
+                configPtr(), strBuf("decrypt_succeeded"), nullptr, 0, &id));
+  EXPECT_NE(0, id);
+
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_Success,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), id, nullptr, 0, 3));
+  EXPECT_EQ(3UL,
+            context_.store_.counter("http.test.credential_injector.decrypt_succeeded").value());
+
+  // Unknown counter id returns MetricNotFound.
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_MetricNotFound,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), 9999, nullptr, 0, 1));
+
+  // Once frozen, define_counter returns Frozen.
+  config_->stat_creation_frozen_.store(true);
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_Frozen,
+            envoy_dynamic_module_callback_credential_injector_config_define_counter(
+                configPtr(), strBuf("late_counter"), nullptr, 0, &id));
+}
+
+TEST_F(CredentialInjectorConfigAbiImplTest, DefineAndIncrementCounterVec) {
+  envoy_dynamic_module_type_module_buffer labels[1] = {strBuf("status")};
+  size_t vec_id = 0;
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_Success,
+            envoy_dynamic_module_callback_credential_injector_config_define_counter(
+                configPtr(), strBuf("decrypt_total"), labels, 1, &vec_id));
+
+  envoy_dynamic_module_type_module_buffer vals[1] = {strBuf("ok")};
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_Success,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), vec_id, vals, 1, 2));
+
+  // Wrong label count returns InvalidLabels.
+  envoy_dynamic_module_type_module_buffer two_vals[2] = {strBuf("ok"), strBuf("extra")};
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_InvalidLabels,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), vec_id, two_vals, 2, 1));
+
+  // Null label values with non-zero length returns InvalidLabels.
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_InvalidLabels,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), vec_id, nullptr, 1, 1));
+
+  // Unknown vec id returns MetricNotFound.
+  EXPECT_EQ(envoy_dynamic_module_type_metrics_result_MetricNotFound,
+            envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+                configPtr(), 9999, vals, 1, 1));
+}
+
+TEST_F(CredentialInjectorConfigAbiImplTest, TimerLifecycle) {
+  bool fired = false;
+  static bool* fired_ptr = nullptr;
+  fired_ptr = &fired;
+  config_->in_module_config_ = reinterpret_cast<const void*>(1);
+  config_->on_timer_fired_ = [](envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+                                envoy_dynamic_module_type_credential_injector_config_module_ptr,
+                                envoy_dynamic_module_type_credential_injector_timer_module_ptr) {
+    *fired_ptr = true;
+  };
+
+  auto* mock_timer = new NiceMock<Event::MockTimer>(&context_.dispatcher_);
+  auto* timer_ptr = envoy_dynamic_module_callback_credential_injector_config_timer_new(configPtr());
+  ASSERT_NE(nullptr, timer_ptr);
+
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_timer_enabled(timer_ptr));
+  envoy_dynamic_module_callback_credential_injector_timer_enable(timer_ptr, 100);
+  EXPECT_TRUE(envoy_dynamic_module_callback_credential_injector_timer_enabled(timer_ptr));
+
+  mock_timer->invokeCallback();
+  EXPECT_TRUE(fired);
+
+  envoy_dynamic_module_callback_credential_injector_timer_disable(timer_ptr);
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_timer_enabled(timer_ptr));
+
+  // Null timer pointers are handled safely.
+  envoy_dynamic_module_callback_credential_injector_timer_enable(nullptr, 10);
+  envoy_dynamic_module_callback_credential_injector_timer_disable(nullptr);
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_timer_enabled(nullptr));
+
+  envoy_dynamic_module_callback_credential_injector_timer_delete(timer_ptr);
+  config_->in_module_config_ = nullptr;
+}
+
+TEST_F(CredentialInjectorConfigAbiImplTest, FileWatcherAddWatch) {
+  // Fails when on_file_changed_ is not registered.
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+      configPtr(), strBuf("/tmp/secret"), envoy_dynamic_module_type_file_watcher_event_Modified));
+
+  std::string observed_path;
+  uint32_t observed_events = 0;
+  static std::string* observed_path_ptr = nullptr;
+  static uint32_t* observed_events_ptr = nullptr;
+  observed_path_ptr = &observed_path;
+  observed_events_ptr = &observed_events;
+
+  config_->in_module_config_ = reinterpret_cast<const void*>(1);
+  config_->on_file_changed_ = [](envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+                                 envoy_dynamic_module_type_credential_injector_config_module_ptr,
+                                 envoy_dynamic_module_type_envoy_buffer path, uint32_t events) {
+    *observed_path_ptr = std::string(path.ptr, path.length);
+    *observed_events_ptr = events;
+  };
+
+  // Invalid null buffer with non-zero length is rejected.
+  EXPECT_FALSE(envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+      configPtr(), {nullptr, 5}, envoy_dynamic_module_type_file_watcher_event_Modified));
+
+  auto* mock_watcher = new NiceMock<Filesystem::MockWatcher>();
+  Filesystem::Watcher::OnChangedCb captured_cb;
+  EXPECT_CALL(context_.dispatcher_, createFilesystemWatcher_())
+      .WillOnce(testing::Return(mock_watcher));
+  EXPECT_CALL(*mock_watcher, addWatch("/tmp/secret", _, _))
+      .WillOnce(testing::Invoke(
+          [&](absl::string_view, uint32_t, Filesystem::Watcher::OnChangedCb cb) -> absl::Status {
+            captured_cb = std::move(cb);
+            return absl::OkStatus();
+          }));
+
+  EXPECT_TRUE(envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+      configPtr(), strBuf("/tmp/secret"), envoy_dynamic_module_type_file_watcher_event_Modified));
+  ASSERT_TRUE(captured_cb != nullptr);
+  EXPECT_TRUE(captured_cb(envoy_dynamic_module_type_file_watcher_event_Modified).ok());
+  EXPECT_EQ("/tmp/secret", observed_path);
+  EXPECT_EQ(envoy_dynamic_module_type_file_watcher_event_Modified, observed_events);
+  config_->in_module_config_ = nullptr;
+}
+
+TEST_F(CredentialInjectorConfigAbiImplTest, HttpCalloutValidationAndErrors) {
+  uint64_t callout_id = 0;
+
+  // Missing required headers.
+  envoy_dynamic_module_type_module_http_header incomplete[1] = {{"x-foo", 5, "bar", 3}};
+  EXPECT_EQ(
+      envoy_dynamic_module_type_http_callout_init_result_MissingRequiredHeaders,
+      envoy_dynamic_module_callback_credential_injector_config_http_callout(
+          configPtr(), &callout_id, strBuf("token_cluster"), incomplete, 1, {nullptr, 0}, 1000));
+
+  // Invalid header value (newline).
+  envoy_dynamic_module_type_module_http_header bad_hdr[3] = {
+      {":method", 7, "GET", 3},
+      {":path", 5, "/tok\n", 5},
+      {":authority", 10, "host", 4},
+  };
+  EXPECT_EQ(envoy_dynamic_module_type_http_callout_init_result_CannotCreateRequest,
+            envoy_dynamic_module_callback_credential_injector_config_http_callout(
+                configPtr(), &callout_id, strBuf("token_cluster"), bad_hdr, 3, {nullptr, 0}, 1000));
+
+  // Valid headers, but on_http_callout_done_ is null.
+  envoy_dynamic_module_type_module_http_header valid_hdr[3] = {
+      {":method", 7, "GET", 3},
+      {":path", 5, "/tok", 4},
+      {":authority", 10, "host", 4},
+  };
+  EXPECT_EQ(
+      envoy_dynamic_module_type_http_callout_init_result_CannotCreateRequest,
+      envoy_dynamic_module_callback_credential_injector_config_http_callout(
+          configPtr(), &callout_id, strBuf("token_cluster"), valid_hdr, 3, {nullptr, 0}, 1000));
+
+  // With hook registered, missing cluster returns ClusterNotFound.
+  config_->on_http_callout_done_ =
+      [](envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+         envoy_dynamic_module_type_credential_injector_config_module_ptr, uint64_t,
+         envoy_dynamic_module_type_http_callout_result,
+         envoy_dynamic_module_type_envoy_http_header*, size_t,
+         envoy_dynamic_module_type_envoy_buffer*, size_t,
+         envoy_dynamic_module_type_envoy_http_header*, size_t) {};
+  EXPECT_CALL(context_.cluster_manager_, getThreadLocalCluster("missing_cluster"))
+      .WillOnce(testing::Return(nullptr));
+  EXPECT_EQ(
+      envoy_dynamic_module_type_http_callout_init_result_ClusterNotFound,
+      envoy_dynamic_module_callback_credential_injector_config_http_callout(
+          configPtr(), &callout_id, strBuf("missing_cluster"), valid_hdr, 3, {nullptr, 0}, 1000));
+
+  // Signal init complete is a safe no-op when no init target was registered.
+  envoy_dynamic_module_callback_credential_injector_config_signal_init_complete(configPtr());
 }
 
 } // namespace

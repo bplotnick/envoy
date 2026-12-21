@@ -34,12 +34,35 @@ public:
   DynamicModuleCredentialInjectorIntegrationTest()
       : HttpIntegrationTest(Envoy::Http::CodecType::HTTP1, std::get<0>(GetParam())) {}
 
+  void TearDown() override {
+    if (codec_client_ != nullptr) {
+      codec_client_->close();
+      codec_client_.reset();
+    }
+    test_server_.reset();
+    if (fake_token_connection_ != nullptr) {
+      AssertionResult result = fake_token_connection_->waitForDisconnect();
+      RELEASE_ASSERT(result, result.message());
+      fake_token_connection_.reset();
+    }
+  }
+
+  void createUpstreams() override {
+    addFakeUpstream(Envoy::Http::CodecType::HTTP1);
+    if (use_token_upstream_) {
+      addFakeUpstream(token_upstream_codec_);
+    }
+  }
+
   envoy::extensions::filters::network::http_connection_manager::v3::HttpFilter
   buildHttpFilter(const std::string& injector_name, const std::string& injector_config = "",
-                  bool overwrite = false, bool allow_request_without_credential = false) {
+                  bool overwrite = false, bool allow_request_without_credential = false,
+                  bool use_async_c_module = false) {
     const std::string& language = std::get<1>(GetParam());
     const std::string module_name =
-        language == "rust" ? "credential_injector_integration_test" : "credential_injector_test";
+        language == "rust"
+            ? "credential_injector_integration_test"
+            : (use_async_c_module ? "credential_injector_async_test" : "credential_injector_test");
     const std::string shared_object_path =
         Extensions::DynamicModules::testSharedObjectPath(module_name, language);
     TestEnvironment::setEnvVar("ENVOY_DYNAMIC_MODULES_SEARCH_PATH",
@@ -67,6 +90,27 @@ public:
     EXPECT_TRUE(http_filter.mutable_typed_config()->PackFrom(filter_proto));
     return http_filter;
   }
+
+  void addTokenCluster(bool http2) {
+    use_token_upstream_ = true;
+    token_upstream_codec_ = http2 ? Envoy::Http::CodecType::HTTP2 : Envoy::Http::CodecType::HTTP1;
+    config_helper_.addConfigModifier(
+        [this, http2](envoy::config::bootstrap::v3::Bootstrap& bootstrap) {
+          auto token_cluster = config_helper_.buildStaticCluster(
+              "token_cluster", 0, Network::Test::getLoopbackAddressString(version_));
+          if (http2) {
+            ConfigHelper::setHttp2(token_cluster);
+          } else {
+            token_cluster.clear_typed_extension_protocol_options();
+          }
+          *bootstrap.mutable_static_resources()->add_clusters() = token_cluster;
+        });
+  }
+
+  bool use_token_upstream_{false};
+  Envoy::Http::CodecType token_upstream_codec_{Envoy::Http::CodecType::HTTP1};
+  FakeHttpConnectionPtr fake_token_connection_;
+  FakeStreamPtr token_request_;
 
   void initializeWithInjector(const std::string& injector_name,
                               const std::string& injector_config = "", bool overwrite = false,
@@ -273,6 +317,174 @@ TEST_P(DynamicModuleCredentialInjectorIntegrationTest,
   ASSERT_TRUE(response->complete());
   EXPECT_EQ("401", response->headers().getStatusValue());
   EXPECT_EQ("Failed to inject credential.", response->body());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, AsyncHttpCalloutHoldsInitAndInjectsToken) {
+  addTokenCluster(/*http2=*/false);
+  auto http_filter = buildHttpFilter("async_http_callout", "", /*overwrite=*/false,
+                                     /*allow_request_without_credential=*/false,
+                                     /*use_async_c_module=*/true);
+  config_helper_.prependFilter(MessageUtil::getYamlStringFromMessage(http_filter));
+  defer_listener_finalization_ = true;
+  initialize();
+
+  // Answer the initial HTTP callout that is holding Envoy's Init::Manager.
+  ASSERT_TRUE(fake_upstreams_[1]->waitForHttpConnection(*dispatcher_, fake_token_connection_));
+  ASSERT_TRUE(fake_token_connection_->waitForNewStream(*dispatcher_, token_request_));
+  ASSERT_TRUE(token_request_->waitForEndStream(*dispatcher_));
+  EXPECT_EQ("/token", token_request_->headers().getPathValue());
+  token_request_->encodeHeaders(Envoy::Http::TestResponseHeaderMapImpl{{":status", "200"}}, false);
+  token_request_->encodeData("Bearer async-init-token", true);
+
+  // Module calls signal_init_complete(), unblocking server initialization.
+  test_server_->waitForGauge("server.state", testing::Eq(0));
+  test_server_->waitUntilListenersReady();
+  registerTestServerPorts({"http"});
+  test_server_->waitForCounter("http.config_test.credential_injector.fetch_succeeded",
+                               testing::Ge(1));
+
+  // First request immediately receives the fetched credential.
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+  const auto auth = upstream_request_->headers().get(Envoy::Http::LowerCaseString("authorization"));
+  ASSERT_EQ(1, auth.size());
+  EXPECT_EQ("Bearer async-init-token", auth[0]->value().getStringView());
+
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("200", response->headers().getStatusValue());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, UnaryGrpcHttp2CalloutWithTrailers) {
+  addTokenCluster(/*http2=*/true);
+  auto http_filter = buildHttpFilter("grpc_callout", "", /*overwrite=*/false,
+                                     /*allow_request_without_credential=*/false,
+                                     /*use_async_c_module=*/true);
+  config_helper_.prependFilter(MessageUtil::getYamlStringFromMessage(http_filter));
+  defer_listener_finalization_ = true;
+  initialize();
+
+  // Receive unary HTTP/2 gRPC callout on token_cluster.
+  ASSERT_TRUE(fake_upstreams_[1]->waitForHttpConnection(*dispatcher_, fake_token_connection_));
+  ASSERT_TRUE(fake_token_connection_->waitForNewStream(*dispatcher_, token_request_));
+  ASSERT_TRUE(token_request_->waitForEndStream(*dispatcher_));
+  EXPECT_EQ("POST", token_request_->headers().getMethodValue());
+  EXPECT_EQ("/DecryptService/Decrypt", token_request_->headers().getPathValue());
+  EXPECT_EQ("application/grpc", token_request_->headers().getContentTypeValue());
+  EXPECT_EQ(9, token_request_->body().length());
+
+  // Respond with HTTP/2 headers, 5-byte gRPC frame + plaintext credential, and grpc-status trailer.
+  token_request_->encodeHeaders(
+      Envoy::Http::TestResponseHeaderMapImpl{{":status", "200"},
+                                             {"content-type", "application/grpc"}},
+      false);
+  const std::string grpc_body = std::string({0, 0, 0, 0, 21}) + "Bearer grpc-decrypted";
+  token_request_->encodeData(grpc_body, false);
+  token_request_->encodeTrailers(Envoy::Http::TestResponseTrailerMapImpl{{"grpc-status", "0"}});
+
+  test_server_->waitForGauge("server.state", testing::Eq(0));
+  test_server_->waitUntilListenersReady();
+  registerTestServerPorts({"http"});
+  test_server_->waitForCounter("http.config_test.credential_injector.fetch_succeeded",
+                               testing::Ge(1));
+
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+  const auto auth = upstream_request_->headers().get(Envoy::Http::LowerCaseString("authorization"));
+  ASSERT_EQ(1, auth.size());
+  EXPECT_EQ("Bearer grpc-decrypted", auth[0]->value().getStringView());
+
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("200", response->headers().getStatusValue());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, TimerDrivenTokenRefresh) {
+  addTokenCluster(/*http2=*/true);
+  auto http_filter = buildHttpFilter("timer_refresh", "", /*overwrite=*/false,
+                                     /*allow_request_without_credential=*/false,
+                                     /*use_async_c_module=*/true);
+  config_helper_.prependFilter(MessageUtil::getYamlStringFromMessage(http_filter));
+  defer_listener_finalization_ = true;
+  initialize();
+
+  // Answer initial /token/v1 callout.
+  ASSERT_TRUE(fake_upstreams_[1]->waitForHttpConnection(*dispatcher_, fake_token_connection_));
+  ASSERT_TRUE(fake_token_connection_->waitForNewStream(*dispatcher_, token_request_));
+  ASSERT_TRUE(token_request_->waitForEndStream(*dispatcher_));
+  EXPECT_EQ("/token/v1", token_request_->headers().getPathValue());
+  token_request_->encodeHeaders(Envoy::Http::TestResponseHeaderMapImpl{{":status", "200"}}, false);
+  token_request_->encodeData("Bearer token-v1", true);
+
+  test_server_->waitUntilListenersReady();
+  registerTestServerPorts({"http"});
+
+  // Wait for the 50ms refresh timer to fire and issue /token/v2.
+  FakeStreamPtr refresh_request;
+  ASSERT_TRUE(fake_token_connection_->waitForNewStream(*dispatcher_, refresh_request));
+  ASSERT_TRUE(refresh_request->waitForEndStream(*dispatcher_));
+  EXPECT_EQ("/token/v2", refresh_request->headers().getPathValue());
+  refresh_request->encodeHeaders(Envoy::Http::TestResponseHeaderMapImpl{{":status", "200"}}, false);
+  refresh_request->encodeData("Bearer token-v2", true);
+
+  test_server_->waitForCounter("http.config_test.credential_injector.refresh_count",
+                               testing::Ge(1));
+
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+  auto response = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+  const auto auth = upstream_request_->headers().get(Envoy::Http::LowerCaseString("authorization"));
+  ASSERT_EQ(1, auth.size());
+  EXPECT_EQ("Bearer token-v2", auth[0]->value().getStringView());
+
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response->waitForEndStream());
+  ASSERT_TRUE(response->complete());
+  EXPECT_EQ("200", response->headers().getStatusValue());
+}
+
+TEST_P(DynamicModuleCredentialInjectorIntegrationTest, FileWatcherRotatesCredential) {
+  const std::string secret_path = TestEnvironment::writeStringToFileForTest(
+      absl::StrCat("dm_cred_", std::get<1>(GetParam()), "_",
+                   TestUtility::ipVersionToString(std::get<0>(GetParam())), ".txt"),
+      "Bearer file-v1\n", false);
+
+  auto http_filter = buildHttpFilter("file_watch", secret_path, /*overwrite=*/false,
+                                     /*allow_request_without_credential=*/false,
+                                     /*use_async_c_module=*/true);
+  config_helper_.prependFilter(MessageUtil::getYamlStringFromMessage(http_filter));
+  initialize();
+
+  // First request gets initial credential from disk (with trailing newline stripped).
+  codec_client_ = makeHttpConnection(lookupPort("http"));
+  auto response1 = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+  EXPECT_EQ("Bearer file-v1", upstream_request_->headers()
+                                  .get(Envoy::Http::LowerCaseString("authorization"))[0]
+                                  ->value()
+                                  .getStringView());
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response1->waitForEndStream());
+  EXPECT_EQ("200", response1->headers().getStatusValue());
+
+  // Rotate the secret file on disk and wait for the file watcher callback.
+  TestEnvironment::writeStringToFileForTest(secret_path, "Bearer file-v2\n", true);
+  test_server_->waitForCounter("http.config_test.credential_injector.file_reloaded",
+                               testing::Ge(1));
+
+  auto response2 = codec_client_->makeHeaderOnlyRequest(default_request_headers_);
+  waitForNextUpstreamRequest();
+  EXPECT_EQ("Bearer file-v2", upstream_request_->headers()
+                                  .get(Envoy::Http::LowerCaseString("authorization"))[0]
+                                  ->value()
+                                  .getStringView());
+  upstream_request_->encodeHeaders(default_response_headers_, true);
+  ASSERT_TRUE(response2->waitForEndStream());
+  EXPECT_EQ("200", response2->headers().getStatusValue());
 }
 
 } // namespace

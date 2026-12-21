@@ -21,8 +21,8 @@ namespace DynamicModules {
 
 Common::CredentialInjectorSharedPtr
 DynamicModuleCredentialInjectorFactory::createCredentialInjectorFromProtoTyped(
-    const ProtoDynamicModuleCredentialInjector& proto_config, const std::string& /*stats_prefix*/,
-    Server::Configuration::ServerFactoryContext& context, Init::Manager& /*init_manager*/) {
+    const ProtoDynamicModuleCredentialInjector& proto_config, const std::string& stats_prefix,
+    Server::Configuration::ServerFactoryContext& context, Init::Manager& init_manager) {
   const auto& injector_name = proto_config.credential_injector_name();
   const auto& module_config = proto_config.dynamic_module_config();
 
@@ -55,8 +55,9 @@ DynamicModuleCredentialInjectorFactory::createCredentialInjectorFromProtoTyped(
     injector_config = std::move(config_or_error.value());
   }
 
-  auto injector = newDynamicModuleCredentialInjector(injector_name, injector_config,
-                                                     std::move(load_result->loaded));
+  auto injector = newDynamicModuleCredentialInjector(
+      injector_name, injector_config, std::move(load_result->loaded), stats_prefix,
+      module_config.metrics_namespace(), context, init_manager);
   if (!injector.ok()) {
     // NotFound means a required ABI symbol was missing, which is a module-level problem.
     const absl::string_view leaf = absl::IsNotFound(injector.status())

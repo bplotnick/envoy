@@ -4013,6 +4013,49 @@ WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_set_error_detai
                envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
                envoy_dynamic_module_type_module_buffer)
 
+WEAK_STUB(envoy_dynamic_module_type_http_callout_init_result,
+          envoy_dynamic_module_callback_credential_injector_config_http_callout,
+          envoy_dynamic_module_type_http_callout_init_result_CannotCreateRequest,
+          envoy_dynamic_module_type_credential_injector_config_envoy_ptr, uint64_t*,
+          envoy_dynamic_module_type_module_buffer, envoy_dynamic_module_type_module_http_header*,
+          size_t, envoy_dynamic_module_type_module_buffer, uint64_t)
+
+WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_config_signal_init_complete,
+               envoy_dynamic_module_type_credential_injector_config_envoy_ptr)
+
+WEAK_STUB(envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+          envoy_dynamic_module_callback_credential_injector_config_timer_new, nullptr,
+          envoy_dynamic_module_type_credential_injector_config_envoy_ptr)
+
+WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_timer_enable,
+               envoy_dynamic_module_type_credential_injector_timer_module_ptr, uint64_t)
+
+WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_timer_disable,
+               envoy_dynamic_module_type_credential_injector_timer_module_ptr)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_timer_enabled, false,
+          envoy_dynamic_module_type_credential_injector_timer_module_ptr)
+
+WEAK_STUB_VOID(envoy_dynamic_module_callback_credential_injector_timer_delete,
+               envoy_dynamic_module_type_credential_injector_timer_module_ptr)
+
+WEAK_STUB(bool, envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch,
+          false, envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer, uint32_t)
+
+WEAK_STUB(envoy_dynamic_module_type_metrics_result,
+          envoy_dynamic_module_callback_credential_injector_config_define_counter,
+          envoy_dynamic_module_type_metrics_result_MetricNotFound,
+          envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+          envoy_dynamic_module_type_module_buffer, envoy_dynamic_module_type_module_buffer*, size_t,
+          size_t*)
+
+WEAK_STUB(envoy_dynamic_module_type_metrics_result,
+          envoy_dynamic_module_callback_credential_injector_config_increment_counter,
+          envoy_dynamic_module_type_metrics_result_MetricNotFound,
+          envoy_dynamic_module_type_credential_injector_config_envoy_ptr, size_t,
+          envoy_dynamic_module_type_module_buffer*, size_t, uint64_t)
+
 #undef WEAK_STUB
 #undef WEAK_STUB_VOID
 

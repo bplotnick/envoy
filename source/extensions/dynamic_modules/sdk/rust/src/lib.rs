@@ -1943,7 +1943,11 @@ pub static NEW_HEALTH_CHECKER_CONFIG_FUNCTION: OnceLock<NewHealthCheckerConfigFu
 /// `config` is the raw configuration bytes. Returning `None` causes Envoy to reject the credential
 /// injector configuration.
 pub type NewCredentialInjectorConfigFunction =
-  fn(name: &str, config: &[u8]) -> Option<Box<dyn credential_injector::CredentialInjectorConfig>>;
+  fn(
+    envoy_config: &mut dyn credential_injector::EnvoyCredentialInjectorConfig,
+    name: &str,
+    config: &[u8],
+  ) -> Option<Box<dyn credential_injector::CredentialInjectorConfig>>;
 
 /// The global factory function for credential injector configurations. This is set via the
 /// `credential_injector:` arm of [`declare_all_init_functions!`] and is not intended to be set

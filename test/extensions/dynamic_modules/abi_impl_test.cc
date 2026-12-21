@@ -2742,6 +2742,30 @@ WEAK_STUB(CredentialInjectorRemoveHeader,
 WEAK_STUB(CredentialInjectorSetErrorDetails,
           envoy_dynamic_module_callback_credential_injector_set_error_details(nullptr,
                                                                               {nullptr, 0}))
+WEAK_STUB(CredentialInjectorConfigHttpCallout,
+          envoy_dynamic_module_callback_credential_injector_config_http_callout(
+              nullptr, nullptr, {nullptr, 0}, nullptr, 0, {nullptr, 0}, 0))
+WEAK_STUB(CredentialInjectorConfigSignalInitComplete,
+          envoy_dynamic_module_callback_credential_injector_config_signal_init_complete(nullptr))
+WEAK_STUB(CredentialInjectorConfigTimerNew,
+          envoy_dynamic_module_callback_credential_injector_config_timer_new(nullptr))
+WEAK_STUB(CredentialInjectorTimerEnable,
+          envoy_dynamic_module_callback_credential_injector_timer_enable(nullptr, 0))
+WEAK_STUB(CredentialInjectorTimerDisable,
+          envoy_dynamic_module_callback_credential_injector_timer_disable(nullptr))
+WEAK_STUB(CredentialInjectorTimerEnabled,
+          envoy_dynamic_module_callback_credential_injector_timer_enabled(nullptr))
+WEAK_STUB(CredentialInjectorTimerDelete,
+          envoy_dynamic_module_callback_credential_injector_timer_delete(nullptr))
+WEAK_STUB(CredentialInjectorConfigFileWatcherAddWatch,
+          envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+              nullptr, {nullptr, 0}, 0))
+WEAK_STUB(CredentialInjectorConfigDefineCounter,
+          envoy_dynamic_module_callback_credential_injector_config_define_counter(
+              nullptr, {nullptr, 0}, nullptr, 0, nullptr))
+WEAK_STUB(CredentialInjectorConfigIncrementCounter,
+          envoy_dynamic_module_callback_credential_injector_config_increment_counter(nullptr, 0,
+                                                                                     nullptr, 0, 1))
 
 } // namespace
 } // namespace DynamicModules

@@ -502,3 +502,5 @@ test_program(name = "credential_injector_missing_inject")
 test_program(name = "credential_injector_config_new_fail")
 
 test_program(name = "credential_injector_test")
+
+test_program(name = "credential_injector_async_test")

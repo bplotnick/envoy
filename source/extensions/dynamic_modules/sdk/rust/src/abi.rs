@@ -23247,6 +23247,13 @@ pub type envoy_dynamic_module_type_credential_injector_config_module_ptr = *cons
  envoy_dynamic_module_on_credential_injector_inject call on the worker thread handling the
  request. The module must not store it, share it across threads, or use it after the hook returns.*/
 pub type envoy_dynamic_module_type_credential_injector_context_envoy_ptr = *mut ::std::os::raw::c_void;
+/** envoy_dynamic_module_type_credential_injector_timer_module_ptr is a raw pointer to a timer
+ created by envoy_dynamic_module_callback_credential_injector_config_timer_new and destroyed by
+ envoy_dynamic_module_callback_credential_injector_timer_delete.
+
+ OWNERSHIP: The module owns the lifecycle via timer_new / timer_delete. Must be created,
+ manipulated, and deleted on the main thread.*/
+pub type envoy_dynamic_module_type_credential_injector_timer_module_ptr = *mut ::std::os::raw::c_void;
 #[repr(u32)]
 /** envoy_dynamic_module_type_credential_injector_result indicates the outcome of
  envoy_dynamic_module_on_credential_injector_inject.*/
@@ -23274,13 +23281,104 @@ unsafe extern "C" {
 }
 #[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
 unsafe extern "C" {
-    /** envoy_dynamic_module_on_credential_injector_config_destroy is called when the credential injector
- configuration is destroyed. Envoy releases it with the last reference to the filter
- configuration, which can happen on any thread.
+    /** envoy_dynamic_module_on_credential_injector_config_destroy is called on the main thread when the
+ credential injector configuration is destroyed.
 
  @param config_module_ptr is the pointer to the in-module credential injector configuration.*/
     pub fn envoy_dynamic_module_on_credential_injector_config_destroy(
         config_module_ptr: envoy_dynamic_module_type_credential_injector_config_module_ptr,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_on_credential_injector_init is an optional hook called on the main thread
+ when Envoy initializes the credential injector's init target (or immediately if the init manager
+ is already initialized).
+
+ Modules that perform asynchronous initialization (such as fetching an initial credential via
+ envoy_dynamic_module_callback_credential_injector_config_http_callout) should start the fetch
+ here and return false so Envoy's init manager waits until the module calls
+ envoy_dynamic_module_callback_credential_injector_config_signal_init_complete. Returning true
+ marks initialization complete immediately.
+
+ If a module does not export this symbol, Envoy does not register an init target.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ @return true if initialization is complete, false if the module will later call
+         envoy_dynamic_module_callback_credential_injector_config_signal_init_complete.*/
+    pub fn envoy_dynamic_module_on_credential_injector_init(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        config_module_ptr: envoy_dynamic_module_type_credential_injector_config_module_ptr,
+    ) -> bool;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_on_credential_injector_http_callout_done is an optional hook called on the
+ main thread when an HTTP callout initiated by
+ envoy_dynamic_module_callback_credential_injector_config_http_callout completes.
+
+ headers, body_chunks, and trailers are owned by Envoy and remain valid only for the duration of
+ this hook. Any of them may be null with size 0 if the callout failed or the corresponding part
+ of the response is empty.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ @param callout_id is the ID returned via callout_id_out from the callout callback.
+ @param result is the outcome of the callout.
+ @param headers is the array of response headers.
+ @param headers_size is the number of response headers.
+ @param body_chunks is the array of response body chunks.
+ @param body_chunks_size is the number of response body chunks.
+ @param trailers is the array of response trailers (e.g. grpc-status / grpc-message for unary
+        HTTP/2 gRPC responses).
+ @param trailers_size is the number of response trailers.*/
+    pub fn envoy_dynamic_module_on_credential_injector_http_callout_done(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        config_module_ptr: envoy_dynamic_module_type_credential_injector_config_module_ptr,
+        callout_id: u64,
+        result: envoy_dynamic_module_type_http_callout_result,
+        headers: *mut envoy_dynamic_module_type_envoy_http_header,
+        headers_size: usize,
+        body_chunks: *mut envoy_dynamic_module_type_envoy_buffer,
+        body_chunks_size: usize,
+        trailers: *mut envoy_dynamic_module_type_envoy_http_header,
+        trailers_size: usize,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_on_credential_injector_timer_fired is an optional hook called on the main
+ thread when a timer created by
+ envoy_dynamic_module_callback_credential_injector_config_timer_new fires.
+
+ The timer is disabled before this hook runs and may be re-armed via
+ envoy_dynamic_module_callback_credential_injector_timer_enable.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ @param timer_ptr is the pointer to the timer that fired.*/
+    pub fn envoy_dynamic_module_on_credential_injector_timer_fired(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        config_module_ptr: envoy_dynamic_module_type_credential_injector_config_module_ptr,
+        timer_ptr: envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_on_credential_injector_file_changed is an optional hook called on the main
+ thread when a file or directory watched via
+ envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch changes.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param config_module_ptr is the pointer to the in-module credential injector configuration.
+ @param path is the watched path that triggered the notification. Valid only during this call.
+ @param events is the bitmask of envoy_dynamic_module_type_file_watcher_event flags that occurred.*/
+    pub fn envoy_dynamic_module_on_credential_injector_file_changed(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        config_module_ptr: envoy_dynamic_module_type_credential_injector_config_module_ptr,
+        path: envoy_dynamic_module_type_envoy_buffer,
+        events: u32,
     );
 }
 #[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
@@ -23425,4 +23523,174 @@ unsafe extern "C" {
         envoy_ptr: envoy_dynamic_module_type_credential_injector_context_envoy_ptr,
         message: envoy_dynamic_module_type_module_buffer,
     );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_http_callout is called by the module on
+ the main thread to initiate an asynchronous HTTP callout through an Envoy cluster.
+
+ The response is delivered on the main thread via
+ envoy_dynamic_module_on_credential_injector_http_callout_done (including response headers, body
+ chunks, and trailers). This supports both HTTP/JSON endpoints and unary HTTP/2 gRPC endpoints.
+
+ Must be called on the main thread. Calling off the main thread reports an Envoy bug and returns
+ CannotCreateRequest. Requires envoy_dynamic_module_on_credential_injector_http_callout_done to
+ be exported by the module.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param callout_id_out if non-null, receives the unique ID assigned to this callout on Success.
+ @param cluster_name is the name of the upstream Envoy cluster to send the request to.
+ @param headers is the array of request headers. Must include :method, :path, and :authority/host.
+ @param headers_size is the number of request headers.
+ @param body is the optional request body bytes.
+ @param timeout_milliseconds is the callout timeout in milliseconds (0 uses cluster default).
+ @return envoy_dynamic_module_type_http_callout_init_result indicating whether the callout was
+         initiated.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_http_callout(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        callout_id_out: *mut u64,
+        cluster_name: envoy_dynamic_module_type_module_buffer,
+        headers: *mut envoy_dynamic_module_type_module_http_header,
+        headers_size: usize,
+        body: envoy_dynamic_module_type_module_buffer,
+        timeout_milliseconds: u64,
+    ) -> envoy_dynamic_module_type_http_callout_init_result;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_signal_init_complete is called by the
+ module to signal that asynchronous initialization started in
+ envoy_dynamic_module_on_credential_injector_init has completed, unblocking Envoy's Init::Manager.
+
+ This callback is idempotent: calling it more than once or when no init target is pending is a
+ safe no-op. Must be called on the main thread; calling off the main thread reports an Envoy bug
+ and posts the signal to the main thread.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_signal_init_complete(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_timer_new creates a new main-thread
+ timer owned by the module. The timer is initially disabled; arm it with
+ envoy_dynamic_module_callback_credential_injector_timer_enable.
+
+ Must be called on the main thread. Destroy the timer with
+ envoy_dynamic_module_callback_credential_injector_timer_delete before or during
+ envoy_dynamic_module_on_credential_injector_config_destroy.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @return pointer to the newly created timer wrapper.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_timer_new(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+    ) -> envoy_dynamic_module_type_credential_injector_timer_module_ptr;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_timer_enable arms (or resets) a timer to fire
+ after delay_milliseconds on the main thread. Must be called on the main thread.
+
+ @param timer_ptr is the timer pointer returned by timer_new.
+ @param delay_milliseconds is the delay before the timer fires.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_timer_enable(
+        timer_ptr: envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+        delay_milliseconds: u64,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_timer_disable disarms a timer without
+ destroying it. Must be called on the main thread.
+
+ @param timer_ptr is the timer pointer returned by timer_new.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_timer_disable(
+        timer_ptr: envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_timer_enabled checks whether a timer is
+ currently armed. Must be called on the main thread.
+
+ @param timer_ptr is the timer pointer returned by timer_new.
+ @return true if the timer is armed, false otherwise.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_timer_enabled(
+        timer_ptr: envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+    ) -> bool;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_timer_delete destroys a timer created by
+ envoy_dynamic_module_callback_credential_injector_config_timer_new. Must be called on the main
+ thread.
+
+ @param timer_ptr is the timer pointer returned by timer_new.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_timer_delete(
+        timer_ptr: envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+    );
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch watches a file
+ or directory on the main thread for changes. Notifications are delivered via
+ envoy_dynamic_module_on_credential_injector_file_changed.
+
+ Envoy owns the watcher lifetime and destroys all watchers when the credential injector
+ configuration is destroyed. Must be called on the main thread.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param path is the file or directory path to watch. Owned by the module.
+ @param events is the bitmask of envoy_dynamic_module_type_file_watcher_event flags to watch.
+ @return true if the watch was successfully added, false otherwise.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        path: envoy_dynamic_module_type_module_buffer,
+        events: u32,
+    ) -> bool;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_define_counter defines a counter (or
+ labeled counter vector when label_names_length > 0) scoped under the credential injector's
+ stats_prefix (plus metrics_namespace if configured).
+
+ Must be called during envoy_dynamic_module_on_credential_injector_config_new; subsequent calls
+ return Frozen.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param name is the counter name. Owned by the module.
+ @param label_names is the optional array of label names (may be null when length is 0).
+ @param label_names_length is the number of label names.
+ @param counter_id_ptr receives the opaque 1-based counter ID on Success.
+ @return envoy_dynamic_module_type_metrics_result indicating success or failure.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_define_counter(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        name: envoy_dynamic_module_type_module_buffer,
+        label_names: *mut envoy_dynamic_module_type_module_buffer,
+        label_names_length: usize,
+        counter_id_ptr: *mut usize,
+    ) -> envoy_dynamic_module_type_metrics_result;
+}
+#[cfg_attr(envoy_dynamic_module_dll, link(name = "envoy", kind = "raw-dylib"))]
+unsafe extern "C" {
+    /** envoy_dynamic_module_callback_credential_injector_config_increment_counter increments a counter
+ or labeled counter vector defined via define_counter. Thread-safe and safe to call from any
+ thread.
+
+ @param config_envoy_ptr is the pointer to the DynamicModuleCredentialInjector object in Envoy.
+ @param id is the counter ID returned by define_counter.
+ @param label_values is the array of label values matching the defined label names (may be null
+        when length is 0).
+ @param label_values_length is the number of label values.
+ @param value is the amount to add to the counter.
+ @return envoy_dynamic_module_type_metrics_result indicating success or failure.*/
+    pub fn envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+        config_envoy_ptr: envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+        id: usize,
+        label_values: *mut envoy_dynamic_module_type_module_buffer,
+        label_values_length: usize,
+        value: u64,
+    ) -> envoy_dynamic_module_type_metrics_result;
 }

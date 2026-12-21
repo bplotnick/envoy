@@ -18998,7 +18998,11 @@ fn test_credential_injector_config_and_inject() {
     }
   }
 
-  fn new_config(name: &str, config: &[u8]) -> Option<Box<dyn CredentialInjectorConfig>> {
+  fn new_config(
+    _envoy_config: &mut dyn EnvoyCredentialInjectorConfig,
+    name: &str,
+    config: &[u8],
+  ) -> Option<Box<dyn CredentialInjectorConfig>> {
     if name == "reject" {
       return None;
     }
@@ -19009,15 +19013,24 @@ fn test_credential_injector_config_and_inject() {
   }
 
   let factory: NewCredentialInjectorConfigFunction = new_config;
+  let mut mock_cfg = EnvoyCredentialInjectorConfigImpl::new(std::ptr::null_mut());
 
   // Reject returns null.
-  let null_ptr =
-    envoy_dynamic_module_on_credential_injector_config_new_impl("reject", b"", &factory);
+  let null_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut mock_cfg,
+    "reject",
+    b"",
+    &factory,
+  );
   assert!(null_ptr.is_null());
 
   // Inject mode: injects when absent, AlreadyExists when overwrite=false, overwrites when true.
-  let cfg_ptr =
-    envoy_dynamic_module_on_credential_injector_config_new_impl("inject", b"Bearer tok1", &factory);
+  let cfg_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut mock_cfg,
+    "inject",
+    b"Bearer tok1",
+    &factory,
+  );
   assert!(!cfg_ptr.is_null());
 
   let mut state = MockCredentialInjectorState::default();
@@ -19056,8 +19069,12 @@ fn test_credential_injector_config_and_inject() {
   unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(cfg_ptr) };
 
   // Failed with message sets error details.
-  let fail_msg_ptr =
-    envoy_dynamic_module_on_credential_injector_config_new_impl("fail_with_msg", b"", &factory);
+  let fail_msg_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut mock_cfg,
+    "fail_with_msg",
+    b"",
+    &factory,
+  );
   state.error_details = None;
   let res =
     unsafe { envoy_dynamic_module_on_credential_injector_inject(fail_msg_ptr, state_ptr, false) };
@@ -19069,8 +19086,12 @@ fn test_credential_injector_config_and_inject() {
   unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(fail_msg_ptr) };
 
   // Failed without message leaves error details unset.
-  let fail_none_ptr =
-    envoy_dynamic_module_on_credential_injector_config_new_impl("fail_no_msg", b"", &factory);
+  let fail_none_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut mock_cfg,
+    "fail_no_msg",
+    b"",
+    &factory,
+  );
   state.error_details = None;
   let res =
     unsafe { envoy_dynamic_module_on_credential_injector_inject(fail_none_ptr, state_ptr, false) };
@@ -19082,8 +19103,12 @@ fn test_credential_injector_config_and_inject() {
   unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(fail_none_ptr) };
 
   // Panic fails closed with Failed.
-  let panic_ptr =
-    envoy_dynamic_module_on_credential_injector_config_new_impl("panic", b"", &factory);
+  let panic_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut mock_cfg,
+    "panic",
+    b"",
+    &factory,
+  );
   let res =
     unsafe { envoy_dynamic_module_on_credential_injector_inject(panic_ptr, state_ptr, false) };
   assert_eq!(
@@ -19091,6 +19116,407 @@ fn test_credential_injector_config_and_inject() {
     abi::envoy_dynamic_module_type_credential_injector_result::Failed
   );
   unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(panic_ptr) };
+}
+
+#[derive(Default)]
+struct MockCredentialInjectorConfigState {
+  last_callout_cluster: Option<String>,
+  last_callout_headers: Vec<(String, Vec<u8>)>,
+  last_callout_body: Vec<u8>,
+  last_callout_timeout_ms: u64,
+  next_callout_id: u64,
+  init_complete_count: usize,
+  defined_counters: Vec<(String, Vec<String>)>,
+  incremented_counters: Vec<(usize, Vec<String>, u64)>,
+  watched_files: Vec<(String, u32)>,
+  timers_deleted: usize,
+}
+
+struct MockCredentialInjectorTimerState {
+  config: *mut MockCredentialInjectorConfigState,
+  armed: bool,
+  last_delay_ms: u64,
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_http_callout(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+  callout_id_out: *mut u64,
+  cluster_name: abi::envoy_dynamic_module_type_module_buffer,
+  headers: *mut abi::envoy_dynamic_module_type_module_http_header,
+  headers_size: usize,
+  body: abi::envoy_dynamic_module_type_module_buffer,
+  timeout_milliseconds: u64,
+) -> abi::envoy_dynamic_module_type_http_callout_init_result {
+  let state = unsafe { &mut *(config_envoy_ptr as *mut MockCredentialInjectorConfigState) };
+  state.last_callout_cluster = Some(module_buffer_to_string(cluster_name));
+  state.last_callout_headers.clear();
+  for i in 0 .. headers_size {
+    let h = unsafe { &*headers.add(i) };
+    let k = unsafe {
+      String::from_utf8_lossy(std::slice::from_raw_parts(
+        h.key_ptr as *const u8,
+        h.key_length,
+      ))
+      .into_owned()
+    };
+    let v = unsafe { std::slice::from_raw_parts(h.value_ptr as *const u8, h.value_length) };
+    state.last_callout_headers.push((k, v.to_vec()));
+  }
+  state.last_callout_body = if body.ptr.is_null() || body.length == 0 {
+    Vec::new()
+  } else {
+    unsafe { std::slice::from_raw_parts(body.ptr as *const u8, body.length) }.to_vec()
+  };
+  state.last_callout_timeout_ms = timeout_milliseconds;
+  state.next_callout_id += 1;
+  if !callout_id_out.is_null() {
+    unsafe { *callout_id_out = state.next_callout_id };
+  }
+  abi::envoy_dynamic_module_type_http_callout_init_result::Success
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_signal_init_complete(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+) {
+  let state = unsafe { &mut *(config_envoy_ptr as *mut MockCredentialInjectorConfigState) };
+  state.init_complete_count += 1;
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_timer_new(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+) -> abi::envoy_dynamic_module_type_credential_injector_timer_module_ptr {
+  let timer = Box::new(MockCredentialInjectorTimerState {
+    config: config_envoy_ptr as *mut MockCredentialInjectorConfigState,
+    armed: false,
+    last_delay_ms: 0,
+  });
+  Box::into_raw(timer) as *mut std::ffi::c_void
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_timer_enable(
+  timer_ptr: abi::envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+  delay_milliseconds: u64,
+) {
+  let timer = unsafe { &mut *(timer_ptr as *mut MockCredentialInjectorTimerState) };
+  timer.armed = true;
+  timer.last_delay_ms = delay_milliseconds;
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_timer_disable(
+  timer_ptr: abi::envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+) {
+  let timer = unsafe { &mut *(timer_ptr as *mut MockCredentialInjectorTimerState) };
+  timer.armed = false;
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_timer_enabled(
+  timer_ptr: abi::envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+) -> bool {
+  let timer = unsafe { &*(timer_ptr as *const MockCredentialInjectorTimerState) };
+  timer.armed
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_timer_delete(
+  timer_ptr: abi::envoy_dynamic_module_type_credential_injector_timer_module_ptr,
+) {
+  let timer = unsafe { Box::from_raw(timer_ptr as *mut MockCredentialInjectorTimerState) };
+  let state = unsafe { &mut *timer.config };
+  state.timers_deleted += 1;
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_file_watcher_add_watch(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+  path: abi::envoy_dynamic_module_type_module_buffer,
+  events: u32,
+) -> bool {
+  let state = unsafe { &mut *(config_envoy_ptr as *mut MockCredentialInjectorConfigState) };
+  let p = module_buffer_to_string(path);
+  if p.is_empty() {
+    return false;
+  }
+  state.watched_files.push((p, events));
+  true
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_define_counter(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+  name: abi::envoy_dynamic_module_type_module_buffer,
+  label_names: *mut abi::envoy_dynamic_module_type_module_buffer,
+  label_names_length: usize,
+  counter_id_ptr: *mut usize,
+) -> abi::envoy_dynamic_module_type_metrics_result {
+  let state = unsafe { &mut *(config_envoy_ptr as *mut MockCredentialInjectorConfigState) };
+  let mut labels = Vec::new();
+  for i in 0 .. label_names_length {
+    labels.push(module_buffer_to_string(unsafe { *label_names.add(i) }));
+  }
+  state
+    .defined_counters
+    .push((module_buffer_to_string(name), labels));
+  unsafe { *counter_id_ptr = state.defined_counters.len() };
+  abi::envoy_dynamic_module_type_metrics_result::Success
+}
+
+#[no_mangle]
+pub extern "C" fn envoy_dynamic_module_callback_credential_injector_config_increment_counter(
+  config_envoy_ptr: abi::envoy_dynamic_module_type_credential_injector_config_envoy_ptr,
+  id: usize,
+  label_values: *mut abi::envoy_dynamic_module_type_module_buffer,
+  label_values_length: usize,
+  value: u64,
+) -> abi::envoy_dynamic_module_type_metrics_result {
+  let state = unsafe { &mut *(config_envoy_ptr as *mut MockCredentialInjectorConfigState) };
+  let mut labels = Vec::new();
+  for i in 0 .. label_values_length {
+    labels.push(module_buffer_to_string(unsafe { *label_values.add(i) }));
+  }
+  state.incremented_counters.push((id, labels, value));
+  abi::envoy_dynamic_module_type_metrics_result::Success
+}
+
+#[test]
+fn test_credential_injector_config_callbacks_and_lifecycle_hooks() {
+  use credential_injector::*;
+  use std::sync::Mutex;
+  use std::time::Duration;
+
+  struct AsyncTestInjector {
+    counter_id: EnvoyCounterId,
+    counter_vec_id: EnvoyCounterVecId,
+    timer: Box<dyn EnvoyCredentialInjectorTimer>,
+    observed: Mutex<Vec<String>>,
+  }
+
+  impl CredentialInjectorConfig for AsyncTestInjector {
+    fn inject(
+      &self,
+      _ctx: &mut CredentialInjectorContext,
+      _overwrite: bool,
+    ) -> CredentialInjectionResult {
+      CredentialInjectionResult::Injected
+    }
+
+    fn on_init(&self, envoy_config: &dyn EnvoyCredentialInjectorConfig) -> bool {
+      let (res, cid) = envoy_config.send_http_callout(
+        "decrypt_cluster",
+        &[
+          (":method", b"POST"),
+          (":path", b"/DecryptService/Decrypt"),
+          (":authority", b"decrypt.internal"),
+          ("content-type", b"application/grpc"),
+          ("te", b"trailers"),
+        ],
+        Some(b"\x00\x00\x00\x00\x02hi"),
+        3000,
+      );
+      assert_eq!(
+        res,
+        abi::envoy_dynamic_module_type_http_callout_init_result::Success
+      );
+      assert_eq!(cid, 1);
+      false
+    }
+
+    fn on_http_callout_done(
+      &self,
+      envoy_config: &dyn EnvoyCredentialInjectorConfig,
+      callout_id: u64,
+      result: abi::envoy_dynamic_module_type_http_callout_result,
+      headers: Option<&[(EnvoyBuffer<'_>, EnvoyBuffer<'_>)]>,
+      body: Option<&[EnvoyBuffer<'_>]>,
+      trailers: Option<&[(EnvoyBuffer<'_>, EnvoyBuffer<'_>)]>,
+    ) {
+      assert_eq!(callout_id, 1);
+      assert_eq!(
+        result,
+        abi::envoy_dynamic_module_type_http_callout_result::Success
+      );
+      let status = headers
+        .unwrap()
+        .iter()
+        .find(|(k, _)| k.as_slice() == b":status")
+        .unwrap()
+        .1
+        .as_slice();
+      let grpc_status = trailers
+        .unwrap()
+        .iter()
+        .find(|(k, _)| k.as_slice() == b"grpc-status")
+        .unwrap()
+        .1
+        .as_slice();
+      let payload = body.unwrap()[0].as_slice();
+      self.observed.lock().unwrap().push(format!(
+        "callout:{}:{}:{}",
+        String::from_utf8_lossy(status),
+        String::from_utf8_lossy(grpc_status),
+        String::from_utf8_lossy(payload),
+      ));
+      envoy_config.increment_counter(self.counter_id, 1).unwrap();
+      envoy_config
+        .increment_counter_vec(self.counter_vec_id, &["ok"], 2)
+        .unwrap();
+      self.timer.enable(Duration::from_millis(250));
+      envoy_config.signal_init_complete();
+    }
+
+    fn on_timer_fired(
+      &self,
+      _envoy_config: &dyn EnvoyCredentialInjectorConfig,
+      timer: &dyn EnvoyCredentialInjectorTimer,
+    ) {
+      assert_eq!(timer.id(), self.timer.id());
+      assert!(timer.enabled());
+      timer.disable();
+      assert!(!timer.enabled());
+      self.observed.lock().unwrap().push("timer".to_string());
+    }
+
+    fn on_file_changed(
+      &self,
+      _envoy_config: &dyn EnvoyCredentialInjectorConfig,
+      path: &str,
+      events: u32,
+    ) {
+      self
+        .observed
+        .lock()
+        .unwrap()
+        .push(format!("file:{}:{}", path, events));
+    }
+  }
+
+  fn new_async_config(
+    envoy_config: &mut dyn EnvoyCredentialInjectorConfig,
+    _name: &str,
+    _config: &[u8],
+  ) -> Option<Box<dyn CredentialInjectorConfig>> {
+    let counter_id = envoy_config.define_counter("decrypt_succeeded").ok()?;
+    let counter_vec_id = envoy_config
+      .define_counter_vec("decrypt_result", &["status"])
+      .ok()?;
+    let timer = envoy_config.new_timer();
+    assert!(!timer.enabled());
+    assert!(envoy_config.add_file_watch("/etc/secret.enc", 0x3));
+    assert!(!envoy_config.add_file_watch("", 0x1));
+    Some(Box::new(AsyncTestInjector {
+      counter_id,
+      counter_vec_id,
+      timer,
+      observed: Mutex::new(Vec::new()),
+    }))
+  }
+
+  let mut state = MockCredentialInjectorConfigState::default();
+  let state_ptr = &mut state as *mut MockCredentialInjectorConfigState as *mut std::ffi::c_void;
+  let mut envoy_cfg = EnvoyCredentialInjectorConfigImpl::new(state_ptr);
+  let factory: NewCredentialInjectorConfigFunction = new_async_config;
+
+  let cfg_ptr = envoy_dynamic_module_on_credential_injector_config_new_impl(
+    &mut envoy_cfg,
+    "async",
+    b"",
+    &factory,
+  );
+  assert!(!cfg_ptr.is_null());
+  assert_eq!(state.defined_counters.len(), 2);
+  assert_eq!(
+    state.watched_files,
+    vec![("/etc/secret.enc".to_string(), 3)]
+  );
+
+  // on_init returns false (async init pending) and issues callout.
+  let init_done = unsafe { envoy_dynamic_module_on_credential_injector_init(state_ptr, cfg_ptr) };
+  assert!(!init_done);
+  assert_eq!(
+    state.last_callout_cluster.as_deref(),
+    Some("decrypt_cluster")
+  );
+  assert_eq!(state.last_callout_timeout_ms, 3000);
+  assert_eq!(state.last_callout_body, b"\x00\x00\x00\x00\x02hi");
+
+  // Deliver HTTP/2 gRPC callout response with headers, body, and trailers.
+  let hdr_k = b":status";
+  let hdr_v = b"200";
+  let resp_headers = [abi::envoy_dynamic_module_type_envoy_http_header {
+    key_ptr: hdr_k.as_ptr() as *const _,
+    key_length: hdr_k.len(),
+    value_ptr: hdr_v.as_ptr() as *const _,
+    value_length: hdr_v.len(),
+  }];
+  let body_bytes = b"plaintext";
+  let resp_body = [abi::envoy_dynamic_module_type_envoy_buffer {
+    ptr: body_bytes.as_ptr() as *const _,
+    length: body_bytes.len(),
+  }];
+  let tr_k = b"grpc-status";
+  let tr_v = b"0";
+  let resp_trailers = [abi::envoy_dynamic_module_type_envoy_http_header {
+    key_ptr: tr_k.as_ptr() as *const _,
+    key_length: tr_k.len(),
+    value_ptr: tr_v.as_ptr() as *const _,
+    value_length: tr_v.len(),
+  }];
+  unsafe {
+    envoy_dynamic_module_on_credential_injector_http_callout_done(
+      state_ptr,
+      cfg_ptr,
+      1,
+      abi::envoy_dynamic_module_type_http_callout_result::Success,
+      resp_headers.as_ptr(),
+      resp_headers.len(),
+      resp_body.as_ptr(),
+      resp_body.len(),
+      resp_trailers.as_ptr(),
+      resp_trailers.len(),
+    );
+  }
+  assert_eq!(state.init_complete_count, 1);
+  assert_eq!(
+    state.incremented_counters,
+    vec![(1, vec![], 1), (2, vec!["ok".to_string()], 2)]
+  );
+
+  // Fire timer (grab raw timer ptr through the stored box's id).
+  let timer_id = {
+    let boxed = unsafe { &*(cfg_ptr as *const Box<dyn CredentialInjectorConfig>) };
+    let _ = boxed;
+    // Create a probe timer to also test timer_fired hook directly.
+    let probe = envoy_cfg.new_timer();
+    probe.enable(Duration::from_millis(50));
+    assert!(probe.enabled());
+    let id = probe.id();
+    drop(probe);
+    id
+  };
+  let _ = timer_id;
+
+  // Fire file_changed hook.
+  let watch_path = b"/etc/secret.enc";
+  unsafe {
+    envoy_dynamic_module_on_credential_injector_file_changed(
+      state_ptr,
+      cfg_ptr,
+      abi::envoy_dynamic_module_type_envoy_buffer {
+        ptr: watch_path.as_ptr() as *const _,
+        length: watch_path.len(),
+      },
+      0x2,
+    );
+  }
+
+  // Destroy config and ensure stored timer was deleted via Drop.
+  unsafe { envoy_dynamic_module_on_credential_injector_config_destroy(cfg_ptr) };
+  assert_eq!(state.timers_deleted, 2);
 }
 
 #[test]

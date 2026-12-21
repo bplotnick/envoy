@@ -97,7 +97,9 @@ Dynamic modules credential injector
 
 This extension delegates credential injection to a :ref:`dynamic module <arch_overview_dynamic_modules>`.
 For each HTTP request, the module inspects and mutates request headers and reports whether a credential
-was injected, already existed (when ``overwrite`` is ``false``), or failed to be injected.
+was injected, already existed (when ``overwrite`` is ``false``), or failed to be injected. Modules can
+also use main-thread config callbacks for Envoy-cluster HTTP/gRPC callouts, ``Init::Manager`` readiness
+signaling, timers, filesystem watching, and custom counters under the filter's stats prefix.
 
 Statistics
 ----------
